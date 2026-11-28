@@ -1,10 +1,7 @@
-🆕 <b>Solana / Rust Jobs — 27 Nov 2026 17:44</b>
-<i>2 new jobs</i>
+🆕 <b>Solana / Rust Jobs — 28 Nov 2026 16:30</b>
+<i>1 new jobs</i>
 
-<b>Technical Support Engineer I/II</b>
-🏢 Zeta Markets
-📍 Hyderabad
-🔗 https://jobs.lever.co/zeta/d7608271-a46f-4783-b5a9-05737398d320
-
-<b>Senior Rust Engineer, Privacy</b>
-🔗 https://defi-jobs.xyz/jobs/33473598
+<b>Infrastructure Engineer, Privy</b>
+🏢 Privy
+📍 New York
+🔗 https://cryptojobslist.com/jobs/infrastructure-engineer-privy-new-york-at-privy
