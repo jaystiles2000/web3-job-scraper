@@ -1,7 +1,2 @@
-🆕 <b>Solana / Rust Jobs — 28 Nov 2026 16:30</b>
-<i>1 new jobs</i>
-
-<b>Infrastructure Engineer, Privy</b>
-🏢 Privy
-📍 New York
-🔗 https://cryptojobslist.com/jobs/infrastructure-engineer-privy-new-york-at-privy
+<b>Solana / Rust — 29 Nov 2026</b>
+No new jobs since last run.
