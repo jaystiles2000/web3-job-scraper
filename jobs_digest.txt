@@ -1,15 +1,9 @@
-🆕 <b>Solana / Rust Jobs — 03 Dec 2026 09:34</b>
-<i>3 new jobs</i>
+🆕 <b>Solana / Rust Jobs — 04 Dec 2026 16:34</b>
+<i>2 new jobs</i>
 
-<b>Plant Closeout Specialist</b>
-🏢 Sonic SVM
-🔗 https://job-boards.greenhouse.io/sonic/jobs/4392689
-
-<b>Technical Recruiter</b>
+<b>Software Engineer, Build Performance</b>
 🏢 Render Network
-📍 Remote
-🔗 https://jobs.ashbyhq.com/render/59234af4-4139-443d-9924-f39a7e39210d
+🔗 https://jobs.ashbyhq.com/render/73de6dd2-1c55-4061-ae71-275e6dead00d
 
-<b>Live-In Care Coordinator</b>
-🏢 Anchor Co-Living
-🔗 https://www.linkedin.com/jobs/view/live-in-care-coordinator-at-anchor-co-living-4495440314
+<b>Senior Rust Engineer, Privacy</b>
+🔗 https://defi-jobs.xyz/jobs/33474630
