@@ -1,5 +1,2 @@
-🆕 <b>Rust (crypto-wide) Jobs — 04 Dec 2026 16:34</b>
-<i>1 new jobs</i>
-
-<b>Senior Rust Engineer, Privacy</b>
-🔗 https://defi-jobs.xyz/jobs/33474630
+<b>Rust (crypto-wide) — 05 Dec 2026</b>
+No new jobs since last run.
