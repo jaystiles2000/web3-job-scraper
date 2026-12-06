@@ -1,2 +1,2 @@
-<b>Rust (crypto-wide) — 05 Dec 2026</b>
+<b>Rust (crypto-wide) — 06 Dec 2026</b>
 No new jobs since last run.
