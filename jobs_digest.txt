@@ -1,10 +1,11 @@
-🆕 <b>Solana / Rust Jobs — 07 Dec 2026 21:09</b>
+🆕 <b>Solana / Rust Jobs — 08 Dec 2026 19:54</b>
 <i>2 new jobs</i>
 
-<b>LMS Administrator</b>
-🏢 Sonic SVM
-🔗 https://job-boards.greenhouse.io/sonic/jobs/8457768
+<b>Solana Program Engineer</b>
+🏢 Zama
+📍 Remote
+🔗 https://cryptojobslist.com/jobs/solana-program-engineer-remote-at-zama
 
-<b>Staff Product Analyst</b>
-🏢 Render Network
-🔗 https://jobs.ashbyhq.com/render/8685ba32-883a-42e5-b98b-f3c51a77bceb
+<b>Solana Program Engineer</b>
+🏢 Zama 📍Remote
+🔗 https://web3.career/solana-program-engineer-zama/156736
