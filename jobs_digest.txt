@@ -1,11 +1,7 @@
-🆕 <b>Solana / Rust Jobs — 08 Dec 2026 19:54</b>
-<i>2 new jobs</i>
+🆕 <b>Solana / Rust Jobs — 09 Dec 2026 22:53</b>
+<i>1 new jobs</i>
 
-<b>Solana Program Engineer</b>
-🏢 Zama
-📍 Remote
-🔗 https://cryptojobslist.com/jobs/solana-program-engineer-remote-at-zama
-
-<b>Solana Program Engineer</b>
-🏢 Zama 📍Remote
-🔗 https://web3.career/solana-program-engineer-zama/156736
+<b>Senior Backend Engineer (Ondo Stocks)</b>
+🏢 Ondo Finance
+📍 United States
+🔗 https://www.linkedin.com/jobs/view/senior-backend-engineer-ondo-stocks-at-ondo-finance-4498309953
