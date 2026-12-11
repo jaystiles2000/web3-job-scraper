@@ -1,7 +1,20 @@
-🆕 <b>Solana / Rust Jobs — 09 Dec 2026 22:53</b>
-<i>1 new jobs</i>
+🆕 <b>Solana / Rust Jobs — 11 Dec 2026 00:50</b>
+<i>4 new jobs</i>
 
-<b>Senior Backend Engineer (Ondo Stocks)</b>
-🏢 Ondo Finance
-📍 United States
-🔗 https://www.linkedin.com/jobs/view/senior-backend-engineer-ondo-stocks-at-ondo-finance-4498309953
+<b>Training and Organizational Development Manager</b>
+🏢 Sonic SVM
+🔗 https://job-boards.greenhouse.io/sonic/jobs/6774214
+
+<b>Senior Brand Designer</b>
+🏢 Render Network
+📍 Remote
+🔗 https://jobs.ashbyhq.com/render/e95722d4-2c08-42d7-840c-3f718cb515fd
+
+<b>Senior Director of Engineering, Runtime</b>
+🏢 Render Network
+🔗 https://jobs.ashbyhq.com/render/8d427a84-2bf7-43cc-aec0-7765a70af46f
+
+<b>Senior Director - Product and Solutions Engineering</b>
+🏢 Zeta Markets
+📍 East Coast
+🔗 https://jobs.lever.co/zeta/17bc3788-4101-4c32-b852-6a1650115b46
