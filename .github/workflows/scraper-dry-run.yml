@@ -40,6 +40,21 @@ jobs:
         if: always()
         run: mkdir -p dry_run && python tools/audit_boards.py > dry_run/board_audit.txt
 
+      - name: Show results
+        # Only public job-ad text, never client or target tags.
+        if: always()
+        run: |
+          echo "===== Test cases ====="
+          python tools/check_test_cases.py dry_run/jay_report.txt || true
+          echo "===== Board audit ====="
+          cat dry_run/board_audit.txt || true
+          echo "===== Jay digest message ====="
+          cat dry_run/jobs_digest.txt || true
+          echo "===== Jay backlog file (first 150 lines) ====="
+          head -n 150 dry_run/backlog_jay.txt || true
+          echo "===== Kept roles ====="
+          sed -n '/^KEPT after merging/,/^All decisions/p' dry_run/jay_report.txt || true
+
       - name: Upload would-be digests
         if: always()
         uses: actions/upload-artifact@v4

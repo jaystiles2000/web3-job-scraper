@@ -18,7 +18,7 @@ import time
 import argparse
 from datetime import datetime, timezone
 from pathlib import Path
-from urllib.parse import urlparse, urlunparse, parse_qs, urlencode
+from urllib.parse import urlparse, urlunparse, parse_qs, urlencode, urljoin
 
 # Ensure UTF-8 output on Windows so emoji don't crash
 if sys.stdout.encoding and sys.stdout.encoding.lower() != "utf-8":
@@ -1097,7 +1097,8 @@ def _getro_record_to_job(item: dict, display: str, base_url: str):
     if not title or not org_slug or not job_id:
         return None
     path = f"/companies/{org_slug}/jobs/{job_id}" + (f"-{job_slug}" if job_slug else "")
-    href = base_url.rstrip("/") + path
+    # Getro job pages live at the root of the board's site, not under /jobs.
+    href = "{0.scheme}://{0.netloc}".format(urlparse(base_url)) + path
     if not is_real_job(title, href):
         return None
     # Company comes from the org slug, exactly as the old HTML reader did,
@@ -1134,7 +1135,7 @@ def _getro_html(page_html: str, display: str, base_url: str) -> list[dict]:
         if not title or "Read more" in title: continue
         href = a["href"]
         if not href.startswith("http"):
-            href = base_url.rstrip("/") + href
+            href = urljoin(base_url, href)
         norm = normalise_url(href)
         if norm in seen_urls: continue
         seen_urls.add(norm)
@@ -3221,14 +3222,80 @@ def _polite_get(url: str):
     return get(url, timeout=15)
 
 
+# Ashby's per-job API answers 401 Unauthorized, so Jay's feed reads Ashby
+# ads from the public job-board feed instead: one request per company
+# returns every open ad with its full text. (Hugo's and jay_personal's
+# reader, _fetch_description_ashby, is deliberately left unchanged.)
+ASHBY_BOARD_API = "https://api.ashbyhq.com/posting-api/job-board/{slug}"
+_ASHBY_BOARDS: dict[str, dict | None] = {}
+
+
+def _ashby_slug_variants(slug: str) -> list[str]:
+    out = [slug]
+    flat = slug.replace("%20", "-").lower()
+    for _, known in CRYPTO_COMPANIES_ASHBY:
+        if known.replace("%20", "-").lower() == flat and known not in out:
+            out.append(known)
+    return out
+
+
+def _ashby_board(slug: str) -> dict | None:
+    """{job id: posting} for one Ashby board, cached for the run."""
+    key = slug.replace("%20", "-").lower()
+    if key in _ASHBY_BOARDS:
+        return _ASHBY_BOARDS[key]
+    board = None
+    for variant in _ashby_slug_variants(slug):
+        r = _polite_get(ASHBY_BOARD_API.format(slug=variant))
+        if r == "over_budget":
+            return None
+        try:
+            jobs = r.json().get("jobs") if r is not None else None
+        except ValueError:
+            jobs = None
+        if isinstance(jobs, list):
+            board = {str(j.get("id", "")).lower(): j for j in jobs if isinstance(j, dict)}
+            break
+    _ASHBY_BOARDS[key] = board
+    return board
+
+
+def _read_ashby(slug: str, job_id: str) -> tuple[str, dict]:
+    info: dict = {"company": _ats_company(slug)}
+    board = _ashby_board(slug)
+    post = (board or {}).get(job_id.lower())
+    if post:
+        text = post.get("descriptionPlain") or _html_to_text(post.get("descriptionHtml", ""))
+        posted = _to_iso_date(post.get("publishedAt") or post.get("publishedDate"))
+        if posted:
+            info["posted_at"] = posted
+        if text:
+            return text, info
+    # Fall back to the ad page itself (structured JobPosting data).
+    r = _polite_get(f"https://jobs.ashbyhq.com/{slug}/{job_id}")
+    if r in (None, "over_budget"):
+        return "", info
+    page = BeautifulSoup(r.text, "lxml")
+    ld = _jsonld_jobposting(page)
+    if ld:
+        posted = _to_iso_date(ld.get("datePosted"))
+        if posted:
+            info.setdefault("posted_at", posted)
+        return _html_to_text(str(ld.get("description") or "")), info
+    return "", info
+
+
 def _read_ats(url: str) -> tuple[str, dict]:
     m = _ats_match(url)
     if not m:
         return "", {}
     kind, slug, job_id = m
+    if kind == "ashby":
+        text, info = _read_ashby(slug, job_id)
+        info["apply_url"] = url
+        return text, info
     fetcher = {"greenhouse": _fetch_description_greenhouse,
-               "lever": _fetch_description_lever,
-               "ashby": _fetch_description_ashby}[kind]
+               "lever": _fetch_description_lever}[kind]
     JAY_FETCH_STATS["fetches"] += 1
     return fetcher(slug, job_id), {"company": _ats_company(slug), "apply_url": url}
 
@@ -3371,23 +3438,30 @@ def _resolve_full_description(job: dict, original: dict | None = None) -> tuple[
     url = job.get("url", "") or ""
     if url in _JAY_DESC_CACHE:
         return _JAY_DESC_CACHE[url]
-    # Company ATS ads: same reader Hugo uses (shares its cache).
-    text = _description_for(original if original is not None else job)
+    own = _ats_match(url)
     info: dict = {}
-    if text:
-        m = _ats_match(url)
-        if m:
-            info["company"] = _ats_company(m[1])
+    if own and own[0] == "ashby":
+        text, info = _read_ashby(own[1], own[2])
     else:
+        # Greenhouse / Lever ads: same reader Hugo uses (shares its cache).
+        text = _description_for(original if original is not None else job)
+        if text and own:
+            info["company"] = _ats_company(own[1])
+    if not text and not own:
         apply_url = job.get("apply_url", "")
         if apply_url and _ats_match(apply_url):
             text, info = _read_ats(apply_url)
         if not text:
             if _GETRO_JOB_URL_RE.search(url):
                 text, more = _read_getro(url)
+                # Getro often has no copy of the ad: read the company's own page.
+                if not text and apply_url.startswith("http") and not _ats_match(apply_url) \
+                        and not more.get("over_budget"):
+                    text, page_info = _read_page(apply_url)
+                    more = {**more, **page_info}
             elif "linkedin.com/jobs/view/" in url:
                 text, more = _read_linkedin(url)
-            elif url.startswith("http") and not _ats_match(url):
+            elif url.startswith("http"):
                 text, more = _read_page(url)
             else:
                 more = {}
@@ -3567,6 +3641,32 @@ def struggling_note(job: dict, today_iso: str) -> str:
     return ""
 
 
+def jay_read_order(all_jobs: list[dict]) -> list[dict]:
+    """Order in which Jay's feed reads full ads, so a limited read budget is
+    spent where it matters: titles already mentioning Solana/Rust first, then
+    company boards, crypto aggregators and Solana jobs, then crypto VC boards
+    (smallest first), then everything else, with the biggest boards last."""
+    sizes: dict[str, int] = {}
+    for j in all_jobs:
+        sizes[j.get("source", "")] = sizes.get(j.get("source", ""), 0) + 1
+
+    def rank(j: dict):
+        src = j.get("source", "")
+        if jay_keyword_hits(j.get("title", "")):
+            tier = 0
+        elif src in ("Direct", "SolanaJobs") or src in PURE_CRYPTO_SOURCES:
+            tier = 1
+        elif src == "LinkedIn":
+            tier = 2
+        elif src in JAY_CRYPTO_BOARD_SOURCES:
+            tier = 3
+        else:
+            tier = 4
+        return (tier, sizes.get(src, 0))
+
+    return sorted(all_jobs, key=rank)
+
+
 def jay_select(all_jobs: list[dict], seen: dict, checked: dict, history: dict,
                today_iso: str, ignore_state: bool = False, report: list | None = None) -> list[dict]:
     """Pick Jay's new roles for this run.
@@ -3576,7 +3676,7 @@ def jay_select(all_jobs: list[dict], seen: dict, checked: dict, history: dict,
     history  : role id -> {"first_seen", "ats"} used to spot reposts
     ignore_state=True looks at every job as if new (used by the dry run)."""
     matched: list[dict] = []
-    for job in all_jobs:
+    for job in jay_read_order(all_jobs):
         jid = job["_jid"]
         copy = dict(job)
         if not ignore_state:
@@ -3815,6 +3915,8 @@ def run(reset: bool = False, dry_run: bool = False, base_dir: Path | None = None
         global JAY_MAX_DESCRIPTION_FETCHES
         JAY_MAX_DESCRIPTION_FETCHES = 3000
 
+    JAY_FETCH_STATS.update({"fetches": 0, "read": 0, "failed": 0, "over_budget": 0,
+                            "blocked_hosts": set(), "by_source": {}})
     feed_state = _load_json(base / FEED_STATE_FILE, {})
     backlog_run = int(feed_state.get("jay_feed_version", 0) or 0) < JAY_FEED_VERSION
 
@@ -4083,6 +4185,10 @@ def run(reset: bool = False, dry_run: bool = False, base_dir: Path | None = None
 
     if dry_run:
         _write_dry_run_report(all_jobs, out_dir, today_iso)
+    elif JAY_FETCH_STATS["over_budget"]:
+        # Not every old job was read yet: stay in backlog mode next run so
+        # the leftovers also arrive as one file instead of a flood.
+        print(f"  Backlog mode continues: {JAY_FETCH_STATS['over_budget']} ads still to read", file=sys.stderr)
     else:
         _save_json(base / FEED_STATE_FILE, {"jay_feed_version": JAY_FEED_VERSION})
 

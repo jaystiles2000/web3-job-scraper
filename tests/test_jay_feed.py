@@ -198,6 +198,7 @@ def test_keep_only_if_ad_mentions_solana_or_rust(web, title, company, url):
     assert len(checked) == 1, "should be dropped because the ad was read, not because it failed"
 
     w._JAY_DESC_CACHE.clear()
+    w._ASHBY_BOARDS.clear()
     _serve(web, url, "Our crypto team builds on Solana and writes Rust.")
     assert len(select([job(title, company, url, source)])) == 1
 

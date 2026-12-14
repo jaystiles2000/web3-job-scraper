@@ -26,7 +26,7 @@ def test_hugo_reader_still_ignores_non_ats_links(web, url):
 
 
 def test_hugo_reader_same_text_for_ats_links(web):
-    web.ashby_ad("helius", "fbe6a0fa-e4b1-4d3f-857c-01be00738d5f", "Rust and Solana.")
+    web.ashby_ad("helius", "fbe6a0fa-e4b1-4d3f-857c-01be00738d5f", "Rust and Solana.", per_job_api=True)
     web.greenhouse_ad("figment", "123", "Staking infra in Rust.")
     web.lever_ad("jito", "17bc3788-4101-4c32-b852-6a1650115b46", "MEV in Rust.")
     assert w._description_for({"url": "https://jobs.ashbyhq.com/helius/fbe6a0fa-e4b1-4d3f-857c-01be00738d5f"}) == "rust and solana."
@@ -173,7 +173,7 @@ def test_getro_reads_every_page(web, monkeypatch):
     assert calls[0][0] == "https://api.getro.com/api/v2/collections/77/search/jobs"
     j = jobs[0]
     assert j["company"] == "Helius" and j["source"] == "SolanaJobs"
-    assert j["url"].startswith("https://jobs.solana.com/jobs/companies/helius/jobs/1000-engineer-0")
+    assert j["url"] == "https://jobs.solana.com/companies/helius/jobs/1000-engineer-0"
     assert j["apply_url"].startswith("https://jobs.ashbyhq.com/helius/")
     assert j["posted_at"] == "2026-01-01"
 
@@ -183,3 +183,57 @@ def test_getro_falls_back_to_html(web):
                  "<a href='/companies/helius/jobs/1-rust-engineer'>Rust Engineer</a>")
     jobs = w.scrape_solana_jobs()
     assert [(j["title"], j["company"]) for j in jobs] == [("Rust Engineer", "Helius")]
+
+
+def test_hugo_ashby_reader_untouched_when_per_job_api_refuses(web):
+    """Real Ashby answers 401 on the per-job API. Hugo's reader still gets
+    nothing (unchanged), while Jay's feed reads the board feed."""
+    url = "https://jobs.ashbyhq.com/phantom/d64dd80a-8745-482e-9da3-797cf51b003b"
+    web.ashby_ad("phantom", "d64dd80a-8745-482e-9da3-797cf51b003b", "Phantom is a Solana wallet.")
+    assert w._description_for({"url": url}) == ""
+    j = job("Creative Operations Manager", "Phantom", url, "Direct")
+    assert len(w.jay_select([j], {}, {}, {}, "2026-12-14")) == 1
+
+
+def test_ashby_board_feed_read_once_per_company(web):
+    ids = ["11111111-0000-0000-0000-00000000000%d" % i for i in range(5)]
+    for i in ids:
+        web.ashby_ad("helius", i, "Solana and Rust.")
+    jobs = [job(f"Role {n}", "Helius", f"https://jobs.ashbyhq.com/helius/{i}", "Direct") for n, i in enumerate(ids)]
+    assert len(w.jay_select(jobs, {}, {}, {}, "2026-12-14")) == 5
+    assert web.requested.count("https://api.ashbyhq.com/posting-api/job-board/helius") == 1
+
+
+def test_getro_ad_without_text_reads_company_page(web):
+    j = job("Engineer", "Someco", "https://jobs.solana.com/companies/someco/jobs/5-engineer", "SolanaJobs",
+            apply_url="https://careers.someco.xyz/jobs/5")
+    web.getro_job_page(j["url"], "", "Someco")
+    web.jsonld_page("https://careers.someco.xyz/jobs/5", "Write Rust for our Solana programs.")
+    assert len(w.jay_select([j], {}, {}, {}, "2026-12-14")) == 1
+
+
+def test_read_order_puts_likely_roles_first():
+    pool = ([job(f"Ops {i}", "A", f"https://jobs.theblockchainassociation.org/companies/a/jobs/{i}-ops",
+                 "Blockchain Association") for i in range(3)]
+            + [job("Ops", "B", "https://jobs.polychain.capital/companies/b/jobs/9-ops", "Polychain"),
+               job("Designer", "C", "https://jobs.solana.com/companies/c/jobs/8-d", "SolanaJobs"),
+               job("Rust Engineer", "D", "https://example.com/r", "Other")])
+    order = [j["title"] + "|" + j["source"] for j in w.jay_read_order(pool)]
+    assert order[0] == "Rust Engineer|Other"
+    assert order[1] == "Designer|SolanaJobs"
+    assert order[2] == "Ops|Polychain"
+    assert order[-1].endswith("Blockchain Association")
+
+
+def test_backlog_mode_continues_until_everything_read(web, tmp_path, monkeypatch):
+    jobs = _rust_jobs(3)
+    for j in jobs:
+        j["title"] = j["title"].replace("Rust ", "")   # forces a full-ad read
+    _serve_rust(web, jobs)
+    monkeypatch.setattr(w, "JAY_MAX_DESCRIPTION_FETCHES", 0)
+    _run(tmp_path, monkeypatch, jobs)
+    assert not (tmp_path / "feed_state.json").exists()
+    monkeypatch.setattr(w, "JAY_MAX_DESCRIPTION_FETCHES", 100)
+    w.JAY_FETCH_STATS["over_budget"] = 0
+    _run(tmp_path, monkeypatch, jobs)
+    assert (tmp_path / "feed_state.json").exists()

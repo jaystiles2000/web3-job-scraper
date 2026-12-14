@@ -38,9 +38,22 @@ class FakeWeb:
     def add_html(self, url, text, final_url=None):
         self.pages[url] = FakeResponse(final_url or url, text=text)
 
-    def ashby_ad(self, slug, job_id, text):
-        self.add_json(f"https://api.ashbyhq.com/posting-api/job-board/{slug}/{job_id}",
-                      {"descriptionPlain": text})
+    def ashby_ad(self, slug, job_id, text, per_job_api=False, published=None):
+        """Real Ashby: the public board feed lists every ad with its text,
+        the per-job API answers 401. per_job_api=True also serves the
+        per-job API (only used to test Hugo's unchanged reader)."""
+        board_url = f"https://api.ashbyhq.com/posting-api/job-board/{slug}"
+        board = self.pages.get(board_url)
+        jobs = board.json()["jobs"] if board else []
+        jobs = [j for j in jobs if j["id"] != job_id]
+        post = {"id": job_id, "title": "x", "descriptionPlain": text}
+        if published:
+            post["publishedAt"] = published
+        jobs.append(post)
+        self.add_json(board_url, {"jobs": jobs})
+        if per_job_api:
+            self.add_json(f"https://api.ashbyhq.com/posting-api/job-board/{slug}/{job_id}",
+                          {"descriptionPlain": text})
 
     def greenhouse_ad(self, slug, job_id, text):
         self.add_json(f"https://boards-api.greenhouse.io/v1/boards/{slug}/jobs/{job_id}",
@@ -79,6 +92,7 @@ def web(monkeypatch):
     monkeypatch.setattr(w, "JAY_HOST_DELAY", 0)
     monkeypatch.setattr(w, "REQUEST_DELAY", 0)
     w._JAY_DESC_CACHE.clear()
+    w._ASHBY_BOARDS.clear()
     w._JAY_HOST_LAST_HIT.clear()
     w.JAY_FETCH_STATS.update({"fetches": 0, "read": 0, "failed": 0, "over_budget": 0,
                               "blocked_hosts": set(), "by_source": {}})
