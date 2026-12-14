@@ -347,3 +347,20 @@ def test_pay_note_ignored_when_comparing_titles():
     assert (w.normalise_title("Staff Solana Program Engineer ($300 - $500k salary)")
             == w.normalise_title("Staff Solana Program Engineer"))
     assert w.normalise_title("Engineer (Rust)") == "engineer rust"
+
+
+def test_garbled_list_title_replaced_by_the_ads_own_title(web):
+    garbled = ("#060Kraken ExchangeSenior Software Engineer - Rust - BackendKraken is a mission-focused "
+               "company rooted in crypto values.RustCompetitiveRemote · 131d")
+    j = job(garbled, "", "https://blockchain.works-hub.com/jobs/remote-senior-software-engineer-rust-backend-364",
+            "BlockchainWorks")
+    web.jsonld_page(j["url"], "Build Kraken's crypto exchange backend in Rust.", company="Kraken",
+                    title="Senior Software Engineer - Rust - Backend")
+    out = select([j])
+    assert titles(out) == [("Senior Software Engineer - Rust - Backend", "Kraken")]
+
+
+def test_normal_title_is_kept_even_if_the_ad_words_it_differently(web):
+    j = job("Senior Rust Engineer", "", "https://cryptojobslist.com/jobs/senior-rust-engineer-at-acme", "CryptoJobsList")
+    web.jsonld_page(j["url"], "Rust for our Solana programs.", company="Acme Chain", title="Sr. Rust Eng (Remote)")
+    assert titles(select([j])) == [("Senior Rust Engineer", "Acme Chain")]

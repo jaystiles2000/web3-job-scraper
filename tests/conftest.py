@@ -62,9 +62,9 @@ class FakeWeb:
     def lever_ad(self, slug, job_id, text):
         self.add_json(f"https://api.lever.co/v0/postings/{slug}/{job_id}", {"description": text})
 
-    def jsonld_page(self, url, description, company=None, date_posted=None, extra_html=""):
+    def jsonld_page(self, url, description, company=None, date_posted=None, extra_html="", title="x"):
         ld = {"@context": "https://schema.org", "@type": "JobPosting",
-              "title": "x", "description": f"<p>{description}</p>"}
+              "title": title, "description": f"<p>{description}</p>"}
         if company:
             ld["hiringOrganization"] = {"@type": "Organization", "name": company}
         if date_posted:

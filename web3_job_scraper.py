@@ -3433,6 +3433,8 @@ def _read_page(url: str) -> tuple[str, dict]:
         posted = _to_iso_date(ld.get("datePosted"))
         if posted:
             info["posted_at"] = posted
+        if isinstance(ld.get("title"), str) and ld["title"].strip():
+            info["title"] = clean(html.unescape(ld["title"]))
         direct = ld.get("url") or ld.get("directApply") or ""
         if isinstance(direct, str) and _ats_match(direct):
             text, ats_info = _read_ats(direct)
@@ -3571,6 +3573,9 @@ def _resolve_full_description(job: dict, original: dict | None = None) -> tuple[
     return result
 
 
+JAY_GARBLED_TITLE_LEN = 100
+
+
 def jay_evaluate(job: dict, original: dict | None = None):
     """Decide whether a job belongs in Jay's feed.
 
@@ -3595,6 +3600,11 @@ def jay_evaluate(job: dict, original: dict | None = None):
             job["posted_at"] = info["posted_at"]
         if info.get("apply_url") and not job.get("apply_url"):
             job["apply_url"] = info["apply_url"]
+        # Some list pages (BlockchainWorks) jam the whole job card into the
+        # title. Show the ad's own title instead.
+        ad_title = info.get("title", "")
+        if len(title) > JAY_GARBLED_TITLE_LEN and 3 <= len(ad_title) <= JAY_GARBLED_TITLE_LEN:
+            job["title"] = ad_title
         job["_desc_read"] = bool(desc)
         job["_unreadable_for_good"] = bool(info.get("hidden") or info.get("blocked"))
     if info.get("closed"):
