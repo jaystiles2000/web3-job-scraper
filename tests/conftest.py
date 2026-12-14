@@ -83,16 +83,23 @@ class FakeWeb:
         self.requested.append(url)
         return self.pages.get(url)
 
+    def raw_get(self, url, headers=None, timeout=None, **kw):
+        """Stand-in for requests.get: unknown URLs answer 404."""
+        self.requested.append(url)
+        return self.pages.get(url) or FakeResponse(url, text="", status=404)
+
 
 @pytest.fixture
 def web(monkeypatch):
     fake = FakeWeb()
     monkeypatch.setattr(w, "get", fake.get)
+    monkeypatch.setattr(w.requests, "get", fake.raw_get)
     monkeypatch.setattr(w, "url_is_alive", lambda url, timeout=8: True)
     monkeypatch.setattr(w, "JAY_HOST_DELAY", 0)
     monkeypatch.setattr(w, "REQUEST_DELAY", 0)
     w._JAY_DESC_CACHE.clear()
     w._ASHBY_BOARDS.clear()
+    w.JAY_UNREADABLE_SAMPLES.clear()
     w._JAY_HOST_LAST_HIT.clear()
     w.JAY_FETCH_STATS.update({"fetches": 0, "read": 0, "failed": 0, "over_budget": 0,
                               "blocked_hosts": set(), "by_source": {}})

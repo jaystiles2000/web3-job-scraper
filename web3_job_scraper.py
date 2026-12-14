@@ -2224,6 +2224,9 @@ def scrape_company_greenhouse(company: str, slug: str) -> list[dict]:
             "location": location,
             "source": "Direct",
             "posted_at": _to_iso_date(job.get("first_published") or job.get("updated_at")),
+            # Companies like Coinbase host the ad on their own site; this
+            # Greenhouse link lets Jay's feed read the full ad text.
+            "apply_url": f"https://job-boards.greenhouse.io/{slug}/jobs/{job.get('id')}" if job.get("id") else "",
         })
     return jobs
 
@@ -3264,6 +3267,9 @@ def _read_ashby(slug: str, job_id: str) -> tuple[str, dict]:
     info: dict = {"company": _ats_company(slug)}
     board = _ashby_board(slug)
     post = (board or {}).get(job_id.lower())
+    if board and not post:
+        info["closed"] = True
+        return "", info
     if post:
         text = post.get("descriptionPlain") or _html_to_text(post.get("descriptionHtml", ""))
         posted = _to_iso_date(post.get("publishedAt") or post.get("publishedDate"))
@@ -3285,19 +3291,89 @@ def _read_ashby(slug: str, job_id: str) -> tuple[str, dict]:
     return "", info
 
 
+def _fetch_json_status(url: str):
+    """(status, data) for a JSON API, with the same politeness as _polite_get.
+    status is None on network errors, "over_budget" when out of reads."""
+    if JAY_FETCH_STATS["fetches"] >= JAY_MAX_DESCRIPTION_FETCHES:
+        JAY_FETCH_STATS["over_budget"] += 1
+        return "over_budget", None
+    host = urlparse(url).netloc
+    wait = (JAY_HOST_DELAY if JAY_HOST_DELAY else 0) - (time.time() - _JAY_HOST_LAST_HIT.get(host, 0.0))
+    if wait > 0:
+        time.sleep(wait)
+    _JAY_HOST_LAST_HIT[host] = time.time()
+    JAY_FETCH_STATS["fetches"] += 1
+    try:
+        r = requests.get(url, headers=HEADERS, timeout=15)
+    except requests.RequestException as e:
+        print(f"  [WARN] {url}: {e}", file=sys.stderr)
+        return None, None
+    if r.status_code != 200:
+        return r.status_code, None
+    try:
+        return 200, r.json()
+    except ValueError:
+        return 200, None
+
+
+def _read_greenhouse(slug: str, job_id: str) -> tuple[str, dict]:
+    info: dict = {"company": _ats_company(slug)}
+    status, data = _fetch_json_status(f"https://boards-api.greenhouse.io/v1/boards/{slug}/jobs/{job_id}")
+    if status == 404:
+        info["closed"] = True
+    if status == "over_budget":
+        info["over_budget"] = True
+    if not isinstance(data, dict):
+        return "", info
+    posted = _to_iso_date(data.get("first_published") or data.get("updated_at"))
+    if posted:
+        info["posted_at"] = posted
+    return _html_to_text(data.get("content", "") or ""), info
+
+
+def _read_lever(slug: str, job_id: str) -> tuple[str, dict]:
+    info: dict = {"company": _ats_company(slug)}
+    status, data = _fetch_json_status(f"https://api.lever.co/v0/postings/{slug}/{job_id}")
+    if status == 404:
+        info["closed"] = True
+    if status == "over_budget":
+        info["over_budget"] = True
+    if not isinstance(data, dict):
+        return "", info
+    posted = _to_iso_date(data.get("createdAt"))
+    if posted:
+        info["posted_at"] = posted
+    chunks = [_html_to_text(data.get("description", "") or ""), _html_to_text(data.get("additional", "") or "")]
+    for lst in data.get("lists", []) or []:
+        chunks.append(_html_to_text(lst.get("text", "") or ""))
+        chunks.append(_html_to_text(lst.get("content", "") or ""))
+    return " ".join(c for c in chunks if c), info
+
+
 def _read_ats(url: str) -> tuple[str, dict]:
+    """Jay's reader for a company ATS ad. Unlike Hugo's reader it can tell
+    when an ad has been taken down (info["closed"])."""
     m = _ats_match(url)
     if not m:
         return "", {}
     kind, slug, job_id = m
-    if kind == "ashby":
-        text, info = _read_ashby(slug, job_id)
-        info["apply_url"] = url
-        return text, info
-    fetcher = {"greenhouse": _fetch_description_greenhouse,
-               "lever": _fetch_description_lever}[kind]
-    JAY_FETCH_STATS["fetches"] += 1
-    return fetcher(slug, job_id), {"company": _ats_company(slug), "apply_url": url}
+    reader = {"ashby": _read_ashby, "greenhouse": _read_greenhouse, "lever": _read_lever}[kind]
+    text, info = reader(slug, job_id)
+    info["apply_url"] = url
+    if not text and not info.get("closed") and not info.get("over_budget"):
+        _note_unreadable(url, "company ATS ad could not be read")
+    return text, info
+
+
+JAY_UNREADABLE_SAMPLES: dict[str, list[str]] = {}
+
+
+def _note_unreadable(url: str, detail: str) -> None:
+    """Keep up to two examples per site of ads we couldn't read (dry-run log)."""
+    host = urlparse(url).netloc
+    samples = JAY_UNREADABLE_SAMPLES.setdefault(host, [])
+    if len(samples) < 2:
+        samples.append(f"{url} ({detail})")
 
 
 def _jsonld_jobposting(page: BeautifulSoup):
@@ -3369,6 +3445,14 @@ def _read_page(url: str) -> tuple[str, dict]:
             txt = clean(el.get_text(" "))
             if len(txt) > len(best):
                 best = txt
+    if not best:
+        title = clean(page.title.get_text()) if page.title else ""
+        classes = sorted({c for el in page.find_all(True, attrs={"class": True}) for c in el.get("class") or []
+                          if re.search(r"job|desc|content|post|detail|body", c, re.I)})[:12]
+        outbound = sorted({urlparse(a["href"]).netloc for a in page.select("a[href^='http']")
+                           if urlparse(a["href"]).netloc != urlparse(url).netloc})[:8]
+        _note_unreadable(url, f"status {r.status_code}, title '{title[:60]}', {len(r.text)} bytes, "
+                              f"job-like classes {classes}, links out to {outbound}")
     return best[:30000], info
 
 
@@ -3451,7 +3535,7 @@ def _resolve_full_description(job: dict, original: dict | None = None) -> tuple[
         apply_url = job.get("apply_url", "")
         if apply_url and _ats_match(apply_url):
             text, info = _read_ats(apply_url)
-        if not text:
+        if not text and not info.get("closed"):
             if _GETRO_JOB_URL_RE.search(url):
                 text, more = _read_getro(url)
                 # Getro often has no copy of the ad: read the company's own page.
@@ -3491,7 +3575,10 @@ def jay_evaluate(job: dict, original: dict | None = None):
     with the company (if it was missing), posting date and flags."""
     title = job.get("title", "") or ""
     title_hits = jay_keyword_hits(title)
-    need_text = (not title_hits or not job.get("company")
+    # Copies that point at a company ATS ad are always checked there, so
+    # stale listings (closed on the company's own board) drop out.
+    links_to_ats = bool(_ats_match(job.get("apply_url", ""))) and not _ats_match(job.get("url", ""))
+    need_text = (not title_hits or not job.get("company") or links_to_ats
                  or not _jay_has_context(job, title))
     desc, info = ("", {})
     if need_text:
@@ -3505,6 +3592,9 @@ def jay_evaluate(job: dict, original: dict | None = None):
             job["apply_url"] = info["apply_url"]
         job["_desc_read"] = bool(desc)
         job["_unreadable_for_good"] = bool(info.get("hidden") or info.get("blocked"))
+    if info.get("closed"):
+        job["_unreadable_for_good"] = True
+        return False, "closed on the company's own careers board"
     hits = title_hits | jay_keyword_hits(desc)
     job["_jay_hits"] = sorted(hits)
     unread = need_text and not desc
@@ -3734,6 +3824,11 @@ def jay_fetch_summary() -> list[str]:
                      "Check the sites below by hand.")
     if s["blocked_hosts"]:
         lines.append("  [WARN] Bot checks or sign-in walls on: " + ", ".join(sorted(s["blocked_hosts"])))
+    if JAY_UNREADABLE_SAMPLES:
+        lines.append("  Examples of ads that could not be read, per site:")
+        for host, samples in sorted(JAY_UNREADABLE_SAMPLES.items()):
+            for sample in samples:
+                lines.append(f"    {sample}")
     return lines
 
 
@@ -3917,6 +4012,7 @@ def run(reset: bool = False, dry_run: bool = False, base_dir: Path | None = None
 
     JAY_FETCH_STATS.update({"fetches": 0, "read": 0, "failed": 0, "over_budget": 0,
                             "blocked_hosts": set(), "by_source": {}})
+    JAY_UNREADABLE_SAMPLES.clear()
     feed_state = _load_json(base / FEED_STATE_FILE, {})
     backlog_run = int(feed_state.get("jay_feed_version", 0) or 0) < JAY_FEED_VERSION
 
@@ -4226,6 +4322,9 @@ def _write_dry_run_report(all_jobs: list[dict], out_dir: Path, today_iso: str) -
         lines.append(f"  {label[decision]:5s} | {reason} | {job.get('title','')} | "
                      f"{job.get('company','') or '?'} | {job.get('source','')} | {job.get('url','')}")
     (out_dir / "jay_report.txt").write_text("\n".join(lines) + "\n", encoding="utf-8")
+    # Opening of every ad read (public ad text), so decisions can be checked.
+    snippets = {url: {"length": len(text), "start": text[:400]} for url, (text, _) in _JAY_DESC_CACHE.items()}
+    (out_dir / "jay_ad_text.json").write_text(json.dumps(snippets, indent=1), encoding="utf-8")
     print(f"  Dry run: wrote {out_dir / 'jay_report.txt'}", file=sys.stderr)
 
 

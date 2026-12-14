@@ -262,3 +262,42 @@ def test_linkedin_sign_in_wall_is_flagged_not_bypassed(web):
     out = select([j])
     assert len(out) == 1 and out[0]["_check_by_hand"]
     assert web.requested == [j["url"]]  # one polite try, no retries or workarounds
+
+
+# ---------------------------------------------------------------------------
+# Stale listings: closed on the company's own board
+# ---------------------------------------------------------------------------
+
+def test_getro_listing_closed_on_ashby_is_dropped(web):
+    web.ashby_ad("helius", "22222222-0000-0000-0000-000000000000", "Another open Solana role.")
+    j = job("Rust Engineer", "Helius", "https://jobs.solana.com/companies/helius/jobs/7-rust-engineer", "SolanaJobs",
+            apply_url="https://jobs.ashbyhq.com/helius/33333333-0000-0000-0000-000000000000")
+    web.getro_job_page(j["url"], "Old copy: Rust and Solana.", "Helius")
+    checked = {}
+    assert select([j], checked=checked) == []
+    assert checked == {j["_jid"]: TODAY}
+
+
+def test_getro_listing_closed_on_greenhouse_is_dropped(web):
+    j = job("Rust Engineer", "Someco", "https://jobs.solana.com/companies/someco/jobs/8-rust-engineer", "SolanaJobs",
+            apply_url="https://job-boards.greenhouse.io/someco/jobs/999")
+    web.getro_job_page(j["url"], "Old copy: Rust and Solana.", "Someco")
+    assert select([j]) == []
+
+
+def test_getro_listing_open_on_greenhouse_is_kept(web):
+    j = job("Engineer", "Someco", "https://jobs.solana.com/companies/someco/jobs/9-engineer", "SolanaJobs",
+            apply_url="https://job-boards.greenhouse.io/someco/jobs/1000")
+    web.add_json("https://boards-api.greenhouse.io/v1/boards/someco/jobs/1000",
+                 {"content": "&lt;p&gt;Solana programs in Rust.&lt;/p&gt;", "first_published": "2026-11-01T00:00:00Z"})
+    out = select([j])
+    assert len(out) == 1 and out[0]["posted_at"] == "2026-11-01"
+
+
+def test_self_hosted_greenhouse_ad_is_read(web):
+    """Coinbase-style: ad lives on the company site, Greenhouse has the text."""
+    j = job("Software Engineer", "Coinbase", "https://www.coinbase.com/careers/positions/555", "Direct",
+            apply_url="https://job-boards.greenhouse.io/coinbase/jobs/555")
+    web.add_json("https://boards-api.greenhouse.io/v1/boards/coinbase/jobs/555",
+                 {"content": "&lt;p&gt;Build Solana staking in Rust.&lt;/p&gt;"})
+    assert len(select([j])) == 1

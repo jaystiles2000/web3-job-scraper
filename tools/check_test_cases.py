@@ -8,6 +8,7 @@ and go, so a case can only be checked if the role is still advertised.
 Usage:  python tools/check_test_cases.py [dry_run/jay_report.txt]
 """
 
+import json
 import re
 import sys
 from pathlib import Path
@@ -65,6 +66,8 @@ def find(rows, title_re, company):
 def main() -> int:
     path = Path(sys.argv[1] if len(sys.argv) > 1 else "dry_run/jay_report.txt")
     kept, decisions = parse(path)
+    text_file = path.with_name("jay_ad_text.json")
+    ad_text = json.loads(text_file.read_text(encoding="utf-8")) if text_file.exists() else {}
     print(f"Test cases from CLAUDE.md, checked against today's pool ({len(decisions)} jobs looked at)\n")
     print("Must disappear:")
     for name, test in MUST_GO:
@@ -81,7 +84,7 @@ def main() -> int:
             extra = "; ".join(h["extra"] for h in hits if h["extra"])
             print(f"  {'PASS' if len(hits) == 1 else 'FAIL'}: {name} ({note}{', ' + extra if extra else ''}, company: {hits[0]['company']})")
         elif seen:
-            print(f"  FAIL: {name} (dropped: {seen[0]['reason']})")
+            print(f"  FAIL: {name} (dropped: {seen[0]['reason']}, {seen[0]['source']} {seen[0]['url']})")
         else:
             print(f"  NOT IN TODAY'S POOL: {name}")
     print("\nKeep only if the full ad mentions Solana or Rust:")
@@ -90,8 +93,14 @@ def main() -> int:
         if not seen:
             print(f"  NOT IN TODAY'S POOL: {name}")
             continue
-        d = seen[0]
-        print(f"  {d['decision']}: {name} ({d['reason']})")
+        kept_copies = [d for d in seen if d["decision"] == "KEEP"]
+        d = kept_copies[0] if kept_copies else seen[0]
+        others = len(seen) - 1
+        print(f"  {d['decision']}: {name} ({d['reason']}; judged on {d['source']} copy {d['url']}"
+              f"{f', {others} other copies' if others else ''})")
+        snippet = ad_text.get(d["url"])
+        if snippet:
+            print(f"      ad text read: {snippet['length']} characters, starts: {snippet['start'][:250]!r}")
     return 0
 
 

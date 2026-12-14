@@ -32,13 +32,13 @@ def audit_board(kind: str, company: str, slug: str) -> dict:
     result = {"kind": kind, "company": company, "slug": slug, "jobs": len(jobs),
               "samples": [j["title"] for j in jobs[:2]], "crypto_ads": 0, "read": 0}
     for job in jobs[:SAMPLE_ADS]:
-        text = w._description_for(dict(job))
+        # Same readers as Jay's feed (Hugo's older reader can't read Ashby).
+        text, _ = w._read_ats(job.get("apply_url") or job["url"])
         if not text:
             continue
         result["read"] += 1
         if w.JAY_CRYPTO_CONTEXT_RE.search(text) or w.JAY_CRYPTO_CONTEXT_RE.search(job["title"]):
             result["crypto_ads"] += 1
-        time.sleep(0.3)
     return result
 
 
