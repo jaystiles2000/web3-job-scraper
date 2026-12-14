@@ -3094,6 +3094,7 @@ JAY_REPOST_MIN_DAYS = 14         # ignore id changes within two weeks
 JAY_CHECKED_TTL_DAYS = 30        # re-read rejected ads after a month
 JAY_MAX_DESCRIPTION_FETCHES = 1500
 JAY_HOST_DELAY = 0.5             # seconds between reads of the same site
+JAY_SLOW_HOSTS = {"www.linkedin.com": 2.0, "linkedin.com": 2.0}  # same pace as the LinkedIn search
 BACKLOG_MIN_JOBS = 15
 
 
@@ -3211,7 +3212,8 @@ def _polite_get(url: str):
         JAY_FETCH_STATS["over_budget"] += 1
         return "over_budget"
     host = urlparse(url).netloc
-    wait = JAY_HOST_DELAY - (time.time() - _JAY_HOST_LAST_HIT.get(host, 0.0))
+    delay = JAY_SLOW_HOSTS.get(host, JAY_HOST_DELAY) if JAY_HOST_DELAY else 0
+    wait = delay - (time.time() - _JAY_HOST_LAST_HIT.get(host, 0.0))
     if wait > 0:
         time.sleep(wait)
     _JAY_HOST_LAST_HIT[host] = time.time()
