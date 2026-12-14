@@ -16,7 +16,7 @@ import re
 import sys
 import time
 import argparse
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 from urllib.parse import urlparse, urlunparse, parse_qs, urlencode
 
@@ -83,7 +83,7 @@ def save_seen(seen: dict):
         f.write("\n")
 
 
-def bootstrap_seen_from_digest(seen: dict) -> int:
+def bootstrap_seen_from_digest(seen: dict, digest_path: Path | None = None) -> int:
     """
     One-time seeder: if seen is empty (e.g. fresh deploy with no
     committed seen_jobs.json yet) AND a previous jobs_digest.txt is on
@@ -92,7 +92,7 @@ def bootstrap_seen_from_digest(seen: dict) -> int:
 
     Returns the number of entries added.
     """
-    digest_path = Path(__file__).parent / "jobs_digest.txt"
+    digest_path = digest_path or Path(__file__).parent / "jobs_digest.txt"
     if seen or not digest_path.exists():
         return 0
     try:
@@ -1002,12 +1002,133 @@ def scrape_talentweb3() -> list[dict]:
     return jobs
 
 
-def _getro(slug: str, display: str, base_url: str) -> list[dict]:
-    """Shared scraper for Getro-powered boards."""
+def _to_iso_date(value) -> str:
+    """Turn the many date shapes job APIs use into 'YYYY-MM-DD' (or '').
+
+    Handles epoch seconds, epoch milliseconds and ISO 8601 strings."""
+    if value in (None, "", 0):
+        return ""
+    try:
+        if isinstance(value, (int, float)) or (isinstance(value, str) and value.strip().isdigit()):
+            n = float(value)
+            if n > 1e12:  # milliseconds
+                n /= 1000.0
+            return datetime.fromtimestamp(n, tz=timezone.utc).strftime("%Y-%m-%d")
+        m = re.match(r"(\d{4}-\d{2}-\d{2})", str(value).strip())
+        return m.group(1) if m else ""
+    except (ValueError, OverflowError, OSError):
+        return ""
+
+
+_NEXT_DATA_RE = re.compile(
+    r'<script[^>]+id="__NEXT_DATA__"[^>]*>(.*?)</script>', re.DOTALL
+)
+
+
+def _next_data(html_text: str):
+    """Return the parsed __NEXT_DATA__ JSON embedded in a Next.js page, or None."""
+    m = _NEXT_DATA_RE.search(html_text or "")
+    if not m:
+        return None
+    try:
+        return json.loads(m.group(1))
+    except (ValueError, TypeError):
+        return None
+
+
+def _walk(obj):
+    """Yield every dict and list nested anywhere inside a JSON value."""
+    stack = [obj]
+    while stack:
+        cur = stack.pop()
+        if isinstance(cur, dict):
+            yield cur
+            stack.extend(cur.values())
+        elif isinstance(cur, list):
+            yield cur
+            stack.extend(cur)
+
+
+def _getro_job_list(data) -> tuple[list[dict], int]:
+    """Find the list of Getro job records (and the total count) in a JSON blob.
+
+    Getro has changed its page layout a few times, so rather than hard-code
+    one path we look for any list whose items look like job records (they
+    have a title and an organization)."""
+    best: list[dict] = []
+    total = 0
+    for node in _walk(data):
+        if isinstance(node, list) and node and all(isinstance(x, dict) for x in node):
+            if all("title" in x and isinstance(x.get("organization"), dict) for x in node):
+                if len(node) > len(best):
+                    best = node
+        if isinstance(node, dict):
+            for key in ("total", "count", "nbHits", "totalCount"):
+                v = node.get(key)
+                if isinstance(v, int) and v > total and any(
+                    isinstance(node.get(k), list) for k in ("found", "jobs", "hits", "results")
+                ):
+                    total = v
+            # Search-API shape: {"results": {"jobs": [...], "count": N}}
+            res = node.get("results")
+            if isinstance(res, dict) and isinstance(res.get("count"), int):
+                total = max(total, res["count"])
+    return best, total
+
+
+def _getro_collection_id(data):
+    """Find the Getro collection (network) id in the board's __NEXT_DATA__."""
+    for node in _walk(data):
+        if isinstance(node, dict):
+            for key in ("network", "collection"):
+                v = node.get(key)
+                if isinstance(v, dict) and isinstance(v.get("id"), (int, str)) and str(v.get("id")).isdigit():
+                    return str(v["id"])
+    return None
+
+
+def _getro_record_to_job(item: dict, display: str, base_url: str):
+    """Convert one Getro job record into our job dict (or None if unusable)."""
+    title = clean(str(item.get("title", "")))
+    org = item.get("organization") or {}
+    org_slug = str(org.get("slug") or "")
+    job_id = item.get("id")
+    job_slug = str(item.get("slug") or "")
+    if not title or not org_slug or not job_id:
+        return None
+    path = f"/companies/{org_slug}/jobs/{job_id}" + (f"-{job_slug}" if job_slug else "")
+    href = base_url.rstrip("/") + path
+    if not is_real_job(title, href):
+        return None
+    # Company comes from the org slug, exactly as the old HTML reader did,
+    # so seen-job ids (title + company) for Hugo and the others don't change.
+    company = clean_company(re.sub(r"-[0-9a-f-]{8,}$", "", org_slug))
+    locs = item.get("locations") or item.get("searchable_locations") or []
+    location = ", ".join(str(l) for l in locs if l) if isinstance(locs, list) else str(locs or "")
+    job = {"title": title, "company": company, "url": href,
+           "source": display, "location": location or loc_from_url(href)}
+    # Extra fields used only by Jay's feed (original ad link, real company
+    # name, posting date). Other profiles ignore them.
+    apply_url = item.get("url") or item.get("apply_url") or ""
+    if isinstance(apply_url, str) and apply_url.startswith("http"):
+        job["apply_url"] = apply_url
+    if org.get("name"):
+        job["org_name"] = str(org["name"])
+    posted = _to_iso_date(item.get("created_at") or item.get("posted_at") or item.get("published_at"))
+    if posted:
+        job["posted_at"] = posted
+    return job
+
+
+GETRO_API = "https://api.getro.com/api/v2/collections/{cid}/search/jobs"
+GETRO_PAGE_SIZE = 20
+GETRO_MAX_PAGES = 150
+
+
+def _getro_html(page_html: str, display: str, base_url: str) -> list[dict]:
+    """Old reader: only sees the jobs in the first batch of HTML."""
     jobs, seen_urls = [], set()
-    r = get(base_url)
-    if not r: return jobs
-    s = soup(r)
+    s = BeautifulSoup(page_html, "lxml")
     for a in s.select("a[href*='/jobs/']"):
         title = clean(a.get_text())
         if not title or "Read more" in title: continue
@@ -1028,6 +1149,65 @@ def _getro(slug: str, display: str, base_url: str) -> list[dict]:
         if is_real_job(title, href):
             jobs.append({"title": title, "company": company, "url": href,
                          "source": display, "location": loc_from_url(href)})
+    return jobs
+
+
+def _getro(slug: str, display: str, base_url: str) -> list[dict]:
+    """Shared scraper for Getro-powered boards.
+
+    Getro boards only put the first batch of jobs (about 20) in the page
+    HTML and load the rest as you scroll. We read the first batch from the
+    page's embedded data, then page through Getro's public job-search API
+    until we have every job. If anything about that fails we fall back to
+    the old first-batch-only HTML reader and say so in the log."""
+    r = get(base_url)
+    if not r:
+        return []
+    data = _next_data(r.text)
+    first, total = _getro_job_list(data) if data else ([], 0)
+    if not first:
+        print(f"  [WARN] {display}: no embedded job data, using first-page HTML only", file=sys.stderr)
+        return _getro_html(r.text, display, base_url)
+
+    records: dict[str, dict] = {str(x.get("id")): x for x in first}
+    cid = _getro_collection_id(data)
+    if cid and total > len(records):
+        origin = "{0.scheme}://{0.netloc}".format(urlparse(base_url))
+        headers = dict(HEADERS, **{"Accept": "application/json", "Origin": origin, "Referer": base_url})
+        for page in range(0, GETRO_MAX_PAGES):
+            if len(records) >= total:
+                break
+            try:
+                resp = requests.post(
+                    GETRO_API.format(cid=cid),
+                    json={"hitsPerPage": GETRO_PAGE_SIZE, "page": page, "filters": {}, "query": ""},
+                    headers=headers, timeout=15,
+                )
+                resp.raise_for_status()
+                batch, _ = _getro_job_list(resp.json())
+            except Exception as e:
+                print(f"  [WARN] {display}: Getro paging stopped at page {page}: {e}", file=sys.stderr)
+                break
+            new = [x for x in batch if str(x.get("id")) not in records]
+            if not batch:
+                break
+            for x in new:
+                records[str(x.get("id"))] = x
+            time.sleep(0.5)
+    elif not cid and total > len(records):
+        print(f"  [WARN] {display}: could not find Getro collection id, only first {len(records)} of {total} jobs", file=sys.stderr)
+
+    jobs, seen_urls = [], set()
+    for item in records.values():
+        job = _getro_record_to_job(item, display, base_url)
+        if not job:
+            continue
+        norm = normalise_url(job["url"])
+        if norm in seen_urls:
+            continue
+        seen_urls.add(norm)
+        jobs.append(job)
+    print(f"  {display}: {len(jobs)} jobs read (board says {total or 'unknown'})", file=sys.stderr)
     return jobs
 
 def scrape_safary()      -> list[dict]: return _getro("safary",     "Safary",      "https://jobs.safary.club/jobs")
@@ -2042,6 +2222,7 @@ def scrape_company_greenhouse(company: str, slug: str) -> list[dict]:
             "url": url,
             "location": location,
             "source": "Direct",
+            "posted_at": _to_iso_date(job.get("first_published") or job.get("updated_at")),
         })
     return jobs
 
@@ -2083,6 +2264,7 @@ def scrape_company_lever(company: str, slug: str) -> list[dict]:
             "url": url,
             "location": location,
             "source": "Direct",
+            "posted_at": _to_iso_date(posting.get("createdAt")),
         })
     return jobs
 
@@ -2135,6 +2317,7 @@ def scrape_company_ashby(company: str, slug: str) -> list[dict]:
                     "url": url,
                     "location": location,
                     "source": "Direct",
+                    "posted_at": _to_iso_date(job.get("publishedDate") or job.get("publishedAt")),
                 })
             break  # found the right script block
         except Exception:
@@ -2854,43 +3037,602 @@ def _deep_haystack(job: dict) -> str:
     return f"{_haystack(job)} {_description_for(job)}"
 
 
-def _matches_jay(job: dict) -> bool:
-    hay = _haystack(job)
-    # "Solana Beach" is a real Californian town. Retail and hospitality
-    # roles based there were snagging the "solana" substring match
-    # without any blockchain context. Kill those at the source: if the
-    # ONLY "solana" mention in the haystack comes from "solana beach",
-    # the match is invalid.
-    if "solana beach" in hay:
-        # Strip the false-positive and see if any real signal remains.
-        stripped = hay.replace("solana beach", "")
-        if not any(kw in stripped for kw in JAY_KEYWORDS_SUBSTR) and not JAY_KEYWORDS_REGEX.search(stripped):
-            company = apply_company_fixes(job.get("company", "")).lower().strip()
-            if company not in SOLANA_ECOSYSTEM_COMPANIES:
-                return False
+# =============================================================================
+# Jay's feed (profile "jay"), rules from CLAUDE.md (Dec 2026)
+#
+# A role is shown when its TITLE or FULL DESCRIPTION mentions Solana or Rust
+# (whole word) and the role or company is crypto. Company names are never
+# searched for keywords. "Anchor" only counts as the Solana framework.
+#
+# Everything in this section runs on Jay's own copy of each job, so the
+# Hugo and jay_personal profiles see exactly the same jobs as before.
+# =============================================================================
 
-    # Cheap substring pass first
-    if any(kw in hay for kw in JAY_KEYWORDS_SUBSTR):
-        return True
-    # Word-boundary regex pass (catches "(Rust)", "Rust-based", "Rust/Go")
-    if JAY_KEYWORDS_REGEX.search(hay):
-        return True
-    # Company allowlist — any role at a Solana-native company gets through.
-    company = apply_company_fixes(job.get("company", "")).lower().strip()
-    if company in SOLANA_ECOSYSTEM_COMPANIES:
-        return True
-    # Deep pass — lazy-fetches the description for Greenhouse/Lever/Ashby
-    # jobs and re-runs the keyword checks. Catches "Software Engineer" or
-    # "Backend Engineer" roles with Rust / Solana / Anchor only in the JD
-    # body. Cached per job so Hugo's matcher doesn't double-fetch.
-    deep = _deep_haystack(job)
-    if deep == hay:  # no description retrieved → nothing to add
+from company_names import normalise_company
+
+JAY_FEED_VERSION = 2
+
+# Getro boards that only list crypto companies. A role on one of these has
+# crypto context even if the ad itself never says "crypto". Generalist VC
+# boards (Octopus Ventures, BITKRAFT, Fabric VC ...) are deliberately left
+# out: there the ad itself has to show crypto.
+JAY_CRYPTO_BOARD_SOURCES = {
+    "SolanaJobs", "Safary", "Delphi Ventures", "Galaxy Ventures",
+    "Jump Crypto", "Polychain", "CoinFund", "Electric Capital", "Dragonfly",
+    "Blockchain Association",
+}
+
+JAY_SOLANA_RE = re.compile(
+    r"\bsolana\b|\bfiredancer\b|\bsealevel\b|\bpinocchio\b|\bspl[\s-]tokens?\b"
+    r"|\bagave validator\b|\bsvm[\s-](?:based|chain|compatible|rollup|l2)\b",
+    re.IGNORECASE,
+)
+JAY_RUST_RE = re.compile(r"\brust\b", re.IGNORECASE)
+JAY_ANCHOR_PHRASE_RE = re.compile(
+    r"\banchor[\s-]+framework\b|\banchor[-_]lang\b"
+    r"|\b(?:rust|solana)\s*/\s*anchor\b|\banchor\s*/\s*(?:rust|solana)\b"
+    r"|\banchor\s*\(\s*solana\s*\)",
+    re.IGNORECASE,
+)
+_ANCHOR_WORD_RE = re.compile(r"\banchor\b", re.IGNORECASE)
+_ANCHOR_NAME_RE = re.compile(r"\banchor\s+(?:protocol|co-?living)\b", re.IGNORECASE)
+_SENTENCE_SPLIT_RE = re.compile(r"(?<=[.!?])\s+|\n+|•|;")
+
+# Words that show a role or ad is about crypto. Word boundaries throughout,
+# and no ordinary-English words (no "consensus", "wallet", "custody").
+JAY_CRYPTO_CONTEXT_RE = re.compile(
+    r"\b(?:blockchains?|web\s?3|crypto|cryptocurrenc(?:y|ies)|defi|dapps?"
+    r"|smart[\s-]contracts?|on[\s-]?chain|stablecoins?|tokenomics|nfts?"
+    r"|solidity|ethereum|bitcoin|digital[\s-]assets?|layer[\s-]?[12]|rollups?"
+    r"|zero[\s-]knowledge|zk[\s-]?(?:proofs?|snarks?|rollups?)|staking|evm"
+    r"|dex|depin|rwas?|tokeni[sz]ation|solana)\b",
+    re.IGNORECASE,
+)
+
+JAY_STRUGGLING_DAYS = 183        # about six months
+JAY_REPOST_MIN_DAYS = 14         # ignore id changes within two weeks
+JAY_CHECKED_TTL_DAYS = 30        # re-read rejected ads after a month
+JAY_MAX_DESCRIPTION_FETCHES = 1500
+JAY_HOST_DELAY = 0.5             # seconds between reads of the same site
+BACKLOG_MIN_JOBS = 15
+
+
+def _strip_places(text: str) -> str:
+    """Remove place names like "Solana Beach" so they can't count as Solana."""
+    for pat in SOLANA_AS_PLACE_PATTERNS:
+        text = pat.sub(" ", text)
+    return text
+
+
+def jay_keyword_hits(text: str) -> set[str]:
+    """Which of solana / rust / anchor (the framework) a piece of text mentions."""
+    text = _strip_places(text or "")
+    hits: set[str] = set()
+    if JAY_SOLANA_RE.search(text):
+        hits.add("solana")
+    if JAY_RUST_RE.search(text):
+        hits.add("rust")
+    if JAY_ANCHOR_PHRASE_RE.search(text):
+        hits.add("anchor")
+    elif _ANCHOR_WORD_RE.search(text):
+        for sentence in _SENTENCE_SPLIT_RE.split(text):
+            if (_ANCHOR_WORD_RE.search(sentence) and not _ANCHOR_NAME_RE.search(sentence)
+                    and (JAY_SOLANA_RE.search(sentence) or JAY_RUST_RE.search(sentence))):
+                hits.add("anchor")
+                break
+    return hits
+
+
+def _jay_crypto_company(job: dict) -> bool:
+    """True if the company is on one of our crypto company lists (exact name)."""
+    names = {normalise_company(apply_company_fixes(job.get("company", ""))),
+             normalise_company(job.get("org_name", ""))}
+    names.discard("")
+    if not names:
         return False
-    if any(kw in deep for kw in JAY_KEYWORDS_SUBSTR):
+    return bool(names & _crypto_company_keys())
+
+
+_CRYPTO_COMPANY_KEYS: set[str] = set()
+
+
+def _crypto_company_keys() -> set[str]:
+    if not _CRYPTO_COMPANY_KEYS:
+        _CRYPTO_COMPANY_KEYS.update(normalise_company(c) for c in SOLANA_ECOSYSTEM_COMPANIES | RUST_CRYPTO_COMPANIES)
+    return _CRYPTO_COMPANY_KEYS
+
+
+def _jay_has_context(job: dict, text: str) -> bool:
+    if job.get("source") in PURE_CRYPTO_SOURCES or job.get("source") in JAY_CRYPTO_BOARD_SOURCES:
         return True
-    if JAY_KEYWORDS_REGEX.search(deep):
+    if _jay_crypto_company(job):
         return True
-    return False
+    return bool(JAY_CRYPTO_CONTEXT_RE.search(_strip_places(text or "")))
+
+
+# ---------------------------------------------------------------------------
+# Reading the full ad for any source
+# ---------------------------------------------------------------------------
+
+_JAY_DESC_CACHE: dict[str, tuple[str, dict]] = {}
+_JAY_HOST_LAST_HIT: dict[str, float] = {}
+JAY_FETCH_STATS = {"fetches": 0, "read": 0, "failed": 0, "over_budget": 0,
+                   "blocked_hosts": set(), "by_source": {}}
+
+_GETRO_JOB_URL_RE = re.compile(r"/companies/[^/]+/jobs/\d+")
+_DESC_CONTAINER_RE = re.compile(
+    r"job[-_]?description|description__text|show-more-less-html|posting[-_]?(?:body|description)"
+    r"|job[-_]?(?:body|details|content)|^description$",
+    re.IGNORECASE,
+)
+_BOT_CHECK_RE = re.compile(
+    r"just a moment\.\.\.|cf-challenge|captcha|are you a robot|verify you are human",
+    re.IGNORECASE,
+)
+
+_KNOWN_ATS: dict[str, str] = {}
+
+
+def _known_ats_companies() -> dict[str, str]:
+    """slug -> company name for the ATS boards we already know about."""
+    if not _KNOWN_ATS:
+        for company, slug in CRYPTO_COMPANIES_GREENHOUSE + CRYPTO_COMPANIES_ASHBY + CRYPTO_COMPANIES_LEVER:
+            _KNOWN_ATS.setdefault(slug.replace("%20", "-").lower(), company)
+    return _KNOWN_ATS
+
+
+def _ats_match(url: str):
+    """Return (kind, slug, job_id) if the URL is a Greenhouse/Lever/Ashby job ad."""
+    url = url or ""
+    if m := _GREENHOUSE_URL_RE.search(url):
+        return "greenhouse", m.group(1), m.group(2)
+    if m := _LEVER_URL_RE.search(url):
+        return "lever", m.group(1), m.group(2)
+    if m := _ASHBY_URL_RE.search(url):
+        return "ashby", m.group(1), m.group(2)
+    return None
+
+
+def ats_job_id(url: str) -> str:
+    """Stable id of a company-ATS job ad, e.g. 'ashby:helius:fbe6...', or ''."""
+    m = _ats_match(url)
+    return f"{m[0]}:{m[1].lower()}:{m[2].lower()}" if m else ""
+
+
+def _ats_company(slug: str) -> str:
+    slug_l = slug.replace("%20", "-").lower()
+    known = _known_ats_companies().get(slug_l)
+    return known or apply_company_fixes(clean_company(slug))
+
+
+def _polite_get(url: str):
+    """GET with a short pause between reads of the same site, and a run budget."""
+    if JAY_FETCH_STATS["fetches"] >= JAY_MAX_DESCRIPTION_FETCHES:
+        JAY_FETCH_STATS["over_budget"] += 1
+        return "over_budget"
+    host = urlparse(url).netloc
+    wait = JAY_HOST_DELAY - (time.time() - _JAY_HOST_LAST_HIT.get(host, 0.0))
+    if wait > 0:
+        time.sleep(wait)
+    _JAY_HOST_LAST_HIT[host] = time.time()
+    JAY_FETCH_STATS["fetches"] += 1
+    return get(url, timeout=15)
+
+
+def _read_ats(url: str) -> tuple[str, dict]:
+    m = _ats_match(url)
+    if not m:
+        return "", {}
+    kind, slug, job_id = m
+    fetcher = {"greenhouse": _fetch_description_greenhouse,
+               "lever": _fetch_description_lever,
+               "ashby": _fetch_description_ashby}[kind]
+    JAY_FETCH_STATS["fetches"] += 1
+    return fetcher(slug, job_id), {"company": _ats_company(slug), "apply_url": url}
+
+
+def _jsonld_jobposting(page: BeautifulSoup):
+    for tag in page.find_all("script", attrs={"type": "application/ld+json"}):
+        try:
+            data = json.loads(tag.string or tag.get_text() or "")
+        except (ValueError, TypeError):
+            continue
+        for node in _walk(data):
+            if isinstance(node, dict):
+                t = node.get("@type")
+                if t == "JobPosting" or (isinstance(t, list) and "JobPosting" in t):
+                    return node
+    return None
+
+
+def _html_to_text(s: str) -> str:
+    return _strip_html(html.unescape(s or ""))
+
+
+def _read_page(url: str) -> tuple[str, dict]:
+    """Read an aggregator or careers page. Prefers, in order: the company's
+    own ATS ad linked from an Apply button, the page's JobPosting data, then
+    a block on the page marked as the job description. Never the whole page,
+    because sidebars list other jobs and would cause false matches."""
+    r = _polite_get(url)
+    if r == "over_budget":
+        return "", {"over_budget": True}
+    if r is None:
+        return "", {}
+    if _BOT_CHECK_RE.search(r.text[:5000]):
+        return "", {"blocked": urlparse(url).netloc}
+    page = BeautifulSoup(r.text, "lxml")
+    info: dict = {}
+
+    # 1. Apply link pointing at the company's own ATS
+    for a in page.select("a[href]"):
+        label = (a.get_text(" ") + " " + " ".join(a.get("class") or [])).lower()
+        if "apply" in label and _ats_match(a["href"]):
+            text, ats_info = _read_ats(a["href"])
+            if text:
+                return text, ats_info
+
+    # 2. JobPosting structured data
+    ld = _jsonld_jobposting(page)
+    if ld:
+        org = ld.get("hiringOrganization")
+        if isinstance(org, dict) and org.get("name"):
+            info["company"] = clean(str(org["name"]))
+        elif isinstance(org, str) and org.strip():
+            info["company"] = clean(org)
+        posted = _to_iso_date(ld.get("datePosted"))
+        if posted:
+            info["posted_at"] = posted
+        direct = ld.get("url") or ld.get("directApply") or ""
+        if isinstance(direct, str) and _ats_match(direct):
+            text, ats_info = _read_ats(direct)
+            if text:
+                return text, {**info, **ats_info}
+        text = _html_to_text(str(ld.get("description") or ""))
+        if len(text) > 20:
+            return text, info
+
+    # 3. A block marked as the description
+    best = ""
+    for el in page.find_all(True, attrs={"class": True}) + page.find_all(True, attrs={"id": True}):
+        marker = " ".join(el.get("class") or []) + " " + (el.get("id") or "")
+        if _DESC_CONTAINER_RE.search(marker):
+            txt = clean(el.get_text(" "))
+            if len(txt) > len(best):
+                best = txt
+    return best[:30000], info
+
+
+def _read_getro(url: str) -> tuple[str, dict]:
+    r = _polite_get(url)
+    if r == "over_budget":
+        return "", {"over_budget": True}
+    if r is None:
+        return "", {}
+    data = _next_data(r.text)
+    if not data:
+        return _read_page_from_response(r, url)
+    best_node = None
+    for node in _walk(data):
+        if isinstance(node, dict) and isinstance(node.get("description"), str):
+            if best_node is None or len(node["description"]) > len(best_node["description"]):
+                best_node = node
+    info: dict = {}
+    if best_node:
+        org = best_node.get("organization")
+        if isinstance(org, dict) and org.get("name"):
+            info["company"] = str(org["name"])
+        posted = _to_iso_date(best_node.get("created_at"))
+        if posted:
+            info["posted_at"] = posted
+        apply_url = best_node.get("url") or ""
+        if isinstance(apply_url, str) and _ats_match(apply_url):
+            text, ats_info = _read_ats(apply_url)
+            if text:
+                return text, {**info, **ats_info}
+        return _html_to_text(best_node["description"]), info
+    return "", info
+
+
+def _read_page_from_response(r, url: str) -> tuple[str, dict]:
+    page = BeautifulSoup(r.text, "lxml")
+    ld = _jsonld_jobposting(page)
+    if ld:
+        return _html_to_text(str(ld.get("description") or "")), {}
+    return "", {}
+
+
+def _read_linkedin(url: str) -> tuple[str, dict]:
+    """Public LinkedIn job page only (no login). If LinkedIn hides the ad
+    behind a sign-in wall or a bot check we stop and flag it for Jay."""
+    r = _polite_get(url)
+    if r == "over_budget":
+        return "", {"over_budget": True}
+    if r is None or "authwall" in r.url or "/login" in r.url or "checkpoint" in r.url:
+        return "", {"hidden": True}
+    if _BOT_CHECK_RE.search(r.text[:5000]):
+        return "", {"hidden": True, "blocked": "linkedin.com"}
+    page = BeautifulSoup(r.text, "lxml")
+    el = page.select_one("div.show-more-less-html__markup, div.description__text")
+    if not el:
+        return "", {"hidden": True}
+    info: dict = {}
+    org = page.select_one("a.topcard__org-name-link, span.topcard__flavor")
+    if org and clean(org.get_text()):
+        info["company"] = clean(org.get_text())
+    return clean(el.get_text(" ")), info
+
+
+def _resolve_full_description(job: dict, original: dict | None = None) -> tuple[str, dict]:
+    """Full ad text plus anything learned on the way (company, original
+    link, posting date). Cached per URL for the whole run."""
+    url = job.get("url", "") or ""
+    if url in _JAY_DESC_CACHE:
+        return _JAY_DESC_CACHE[url]
+    # Company ATS ads: same reader Hugo uses (shares its cache).
+    text = _description_for(original if original is not None else job)
+    info: dict = {}
+    if text:
+        m = _ats_match(url)
+        if m:
+            info["company"] = _ats_company(m[1])
+    else:
+        apply_url = job.get("apply_url", "")
+        if apply_url and _ats_match(apply_url):
+            text, info = _read_ats(apply_url)
+        if not text:
+            if _GETRO_JOB_URL_RE.search(url):
+                text, more = _read_getro(url)
+            elif "linkedin.com/jobs/view/" in url:
+                text, more = _read_linkedin(url)
+            elif url.startswith("http") and not _ats_match(url):
+                text, more = _read_page(url)
+            else:
+                more = {}
+            info = {**more, **info} if info else more
+    src = job.get("source", "?")
+    per = JAY_FETCH_STATS["by_source"].setdefault(src, {"read": 0, "failed": 0})
+    if text:
+        JAY_FETCH_STATS["read"] += 1
+        per["read"] += 1
+    elif not info.get("over_budget"):
+        JAY_FETCH_STATS["failed"] += 1
+        per["failed"] += 1
+    if info.get("blocked"):
+        JAY_FETCH_STATS["blocked_hosts"].add(info["blocked"])
+    result = (text.lower() if text else "", info)
+    if not info.get("over_budget"):
+        _JAY_DESC_CACHE[url] = result
+    return result
+
+
+def jay_evaluate(job: dict, original: dict | None = None):
+    """Decide whether a job belongs in Jay's feed.
+
+    Returns (decision, reason). decision is True, False, or None when we
+    couldn't decide yet (ad unreadable or read budget used up), in which
+    case the job is simply looked at again next run. Updates `job` in place
+    with the company (if it was missing), posting date and flags."""
+    title = job.get("title", "") or ""
+    title_hits = jay_keyword_hits(title)
+    need_text = (not title_hits or not job.get("company")
+                 or not _jay_has_context(job, title))
+    desc, info = ("", {})
+    if need_text:
+        desc, info = _resolve_full_description(job, original)
+        if info.get("company") and not (job.get("company") or "").strip():
+            job["company"] = info["company"]
+            job["_company_filled"] = True
+        if info.get("posted_at") and not job.get("posted_at"):
+            job["posted_at"] = info["posted_at"]
+        if info.get("apply_url") and not job.get("apply_url"):
+            job["apply_url"] = info["apply_url"]
+        job["_desc_read"] = bool(desc)
+        job["_unreadable_for_good"] = bool(info.get("hidden") or info.get("blocked"))
+    hits = title_hits | jay_keyword_hits(desc)
+    job["_jay_hits"] = sorted(hits)
+    unread = need_text and not desc
+    if not hits:
+        if unread and info.get("over_budget"):
+            return None, "read budget used up"
+        if unread and job.get("_unreadable_for_good"):
+            return False, "ad hidden (sign-in wall or bot check), no Solana or Rust in title"
+        if unread:
+            return None, "ad could not be read"
+        return False, "no Solana or Rust in title or ad"
+    if not _jay_has_context(job, f"{title} {desc}"):
+        if unread and job.get("_unreadable_for_good") and title_hits:
+            job["_check_by_hand"] = True
+            return True, "title match, ad hidden so crypto not confirmed"
+        if unread:
+            return None, "ad could not be read"
+        return False, "mentions " + "/".join(sorted(hits)) + " but nothing crypto"
+    return True, "mentions " + "/".join(sorted(hits))
+
+
+def _matches_jay(job: dict) -> bool:
+    """Simple yes/no form of jay_evaluate (kept for callers and tests)."""
+    return jay_evaluate(dict(job), job)[0] is True
+
+
+# ---------------------------------------------------------------------------
+# Duplicates, flags and the per-run selection for Jay
+# ---------------------------------------------------------------------------
+
+_TITLE_WORD_FIXES = {"sr": "senior", "jr": "junior", "snr": "senior", "eng": "engineer",
+                     "engr": "engineer", "dev": "developer", "mgr": "manager"}
+_TITLE_TAIL_DROP = {"remote", "hybrid", "onsite", "worldwide", "global"}
+
+
+def normalise_title(title: str, company: str = "") -> str:
+    t = (title or "").lower().replace("&", " and ")
+    words = [_TITLE_WORD_FIXES.get(w, w) for w in re.sub(r"[^a-z0-9]+", " ", t).split()]
+    comp_words = re.sub(r"[^a-z0-9]+", " ", (company or "").lower()).split()
+    # "Infrastructure Engineer, Privy" -> "infrastructure engineer"
+    if comp_words and len(words) > len(comp_words) and words[-len(comp_words):] == comp_words:
+        words = words[: -len(comp_words)]
+    while len(words) > 1 and words[-1] in _TITLE_TAIL_DROP:
+        words.pop()
+    return " ".join(words)
+
+
+def _copy_rank(job: dict) -> int:
+    url = job.get("url", "")
+    if _ats_match(url):
+        return 0
+    if job.get("source") == "Direct" or _GETRO_JOB_URL_RE.search(url):
+        return 1
+    if "linkedin.com" in url:
+        return 3
+    return 2
+
+
+def _where(job: dict) -> str:
+    host = urlparse(job.get("url", "")).netloc.lower()
+    for prefix in ("www.", "jobs.", "boards.", "job-boards."):
+        if host.startswith(prefix):
+            host = host[len(prefix):]
+    return host or job.get("source", "")
+
+
+def dedupe_jay_jobs(jobs: list[dict]) -> list[dict]:
+    """Merge copies of the same role (same company + normalised title).
+
+    Copies with no company are merged into a role only when that role's
+    company name shows up in the copy's link or ad text. The kept copy is
+    the company's own careers page where possible; the others are listed
+    under job["also_on"]."""
+    groups: dict[tuple[str, str], list[dict]] = {}
+    no_company: list[dict] = []
+    for job in jobs:
+        ckey = normalise_company(apply_company_fixes(job.get("company", "")))
+        if not ckey:
+            no_company.append(job)
+            continue
+        groups.setdefault((ckey, normalise_title(job.get("title", ""), job.get("company", ""))), []).append(job)
+    for job in no_company:
+        tkey = normalise_title(job.get("title", ""))
+        url_flat = re.sub(r"[^a-z0-9]", "", (job.get("url", "") + job.get("apply_url", "")).lower())
+        desc_flat = re.sub(r"[^a-z0-9]", "", _JAY_DESC_CACHE.get(job.get("url", ""), ("", {}))[0])
+        homes = [k for k in groups if k[1] == tkey and len(k[0]) >= 3
+                 and (k[0] in url_flat or k[0] in desc_flat)]
+        if len(homes) == 1:
+            groups[homes[0]].append(job)
+        else:
+            groups[("", tkey + "|" + normalise_url(job.get("url", "")))] = [job]
+    out: list[dict] = []
+    for members in groups.values():
+        members.sort(key=_copy_rank)
+        keep = dict(members[0])
+        others = members[1:]
+        if not keep.get("company"):
+            keep["company"] = next((m["company"] for m in others if m.get("company")), "")
+        keep["also_on"] = sorted({_where(m) for m in others} - {_where(keep)})
+        dates = [m.get("posted_at") for m in members if m.get("posted_at")]
+        if dates:
+            keep["posted_at"] = min(dates)
+        keep["_repost"] = any(m.get("_repost") for m in members)
+        keep["_check_by_hand"] = all(m.get("_check_by_hand") for m in members)
+        keep["_member_ids"] = sorted({i for m in members for i in _jay_ids(m)})
+        out.append(keep)
+    return out
+
+
+def _jay_ids(job: dict) -> set[str]:
+    """Seen-ids for a job: the scrape-time id plus one using the filled-in company."""
+    ids = {job["_jid"]} if job.get("_jid") else set()
+    if job.get("company"):
+        ids.add(make_seen_id(job.get("title", ""), job["company"], normalise_url(job.get("url", ""))))
+    return ids
+
+
+def _days_between(a: str, b: str) -> int:
+    try:
+        return (datetime.strptime(b, "%Y-%m-%d") - datetime.strptime(a, "%Y-%m-%d")).days
+    except (ValueError, TypeError):
+        return 0
+
+
+def struggling_note(job: dict, today_iso: str) -> str:
+    """'' or a short plain-English reason the company may be struggling to hire."""
+    posted = job.get("posted_at", "")
+    age = _days_between(posted, today_iso) if posted else 0
+    if age >= JAY_STRUGGLING_DAYS:
+        since = datetime.strptime(posted, "%Y-%m-%d").strftime("%b %Y")
+        return f"open since {since} ({age // 30} months)"
+    if job.get("_repost"):
+        return "reposted"
+    return ""
+
+
+def jay_select(all_jobs: list[dict], seen: dict, checked: dict, history: dict,
+               today_iso: str, ignore_state: bool = False, report: list | None = None) -> list[dict]:
+    """Pick Jay's new roles for this run.
+
+    seen     : Jay's seen_jobs.json (role ids already sent)
+    checked  : ids of ads already read and rejected, with the date read
+    history  : role id -> {"first_seen", "ats"} used to spot reposts
+    ignore_state=True looks at every job as if new (used by the dry run)."""
+    matched: list[dict] = []
+    for job in all_jobs:
+        jid = job["_jid"]
+        copy = dict(job)
+        if not ignore_state:
+            if jid in seen:
+                ats = ats_job_id(job.get("url", ""))
+                rec = history.get(jid)
+                if ats and rec and rec.get("ats") and rec["ats"] != ats \
+                        and _days_between(rec.get("first_seen", today_iso), today_iso) >= JAY_REPOST_MIN_DAYS:
+                    copy["_repost"] = True
+                else:
+                    if ats and jid not in history:
+                        history[jid] = {"first_seen": seen[jid], "ats": ats}
+                    continue
+            elif jid in checked and _days_between(checked[jid], today_iso) < JAY_CHECKED_TTL_DAYS:
+                continue
+        decision, reason = jay_evaluate(copy, job)
+        if report is not None:
+            report.append((decision, reason, copy))
+        if decision is None:
+            continue
+        if decision is False:
+            # Remember the rejection only if we actually read the ad (or the
+            # site hides it for good), so failed reads are retried next run.
+            if copy.get("_desc_read") or copy.get("_unreadable_for_good"):
+                checked[jid] = today_iso
+            continue
+        matched.append(copy)
+
+    selected: list[dict] = []
+    for role in dedupe_jay_jobs(matched):
+        ids = role["_member_ids"]
+        if not ignore_state and not role.get("_repost") and any(i in seen for i in ids):
+            for i in ids:
+                seen.setdefault(i, today_iso)
+            continue
+        ats = ats_job_id(role.get("url", ""))
+        if ats:
+            history[role["_jid"]] = {"first_seen": history.get(role["_jid"], {}).get("first_seen", today_iso),
+                                     "ats": ats}
+        role["_struggling"] = struggling_note(role, today_iso)
+        selected.append(role)
+    return selected
+
+
+def jay_fetch_summary() -> list[str]:
+    """Counts-only log lines about reading full ads, with a failure warning."""
+    s = JAY_FETCH_STATS
+    lines = [f"  Jay full-ad reads: {s['read']} read, {s['failed']} unreadable, "
+             f"{s['over_budget']} left for next run (budget {JAY_MAX_DESCRIPTION_FETCHES})"]
+    for src, c in sorted(s["by_source"].items()):
+        lines.append(f"    {src}: {c['read']} read, {c['failed']} unreadable")
+    total = s["read"] + s["failed"]
+    if total >= 20 and s["failed"] / total > 0.5:
+        lines.append(f"  [WARN] More than half of full-ad reads failed ({s['failed']}/{total}). "
+                     "Check the sites below by hand.")
+    if s["blocked_hosts"]:
+        lines.append("  [WARN] Bot checks or sign-in walls on: " + ", ".join(sorted(s["blocked_hosts"])))
+    return lines
 
 
 def _matches_jay_personal(job: dict) -> bool:
@@ -3029,14 +3771,50 @@ def _render_search_footer(profile_name: str) -> list[str]:
 # Main
 # ---------------------------------------------------------------------------
 
-def run(reset: bool = False) -> list[dict]:
+FEED_STATE_FILE = "feed_state.json"
+JAY_CHECKED_FILE = "seen_jobs_jay_checked.json"
+JAY_HISTORY_FILE = "seen_jobs_jay_history.json"
+
+
+def _load_json(path: Path, default):
+    try:
+        with open(path) as f:
+            data = json.load(f)
+        return data if isinstance(data, type(default)) else default
+    except (OSError, ValueError):
+        return default
+
+
+def _save_json(path: Path, data) -> None:
+    with open(path, "w") as f:
+        json.dump(dict(sorted(data.items())) if isinstance(data, dict) else data, f, indent=2)
+        f.write("\n")
+
+
+def _plain_digest(lines: list[str]) -> str:
+    """Digest lines -> plain text (for the backlog file sent as an attachment)."""
+    return html.unescape(re.sub(r"<[^>]+>", "", "\n".join(lines)))
+
+
+def run(reset: bool = False, dry_run: bool = False, base_dir: Path | None = None) -> list[dict]:
     """
     Scrape every configured board once, then fan out per-profile filtered
     digests to disk. Each profile maintains its own seen-jobs file so dedup
     is independent across recipients.
+
+    dry_run=True writes everything to ./dry_run/ and saves no state, so the
+    next real run is unaffected.
     """
     today_iso = datetime.now().strftime("%Y-%m-%d")
-    base = Path(__file__).parent
+    base = Path(base_dir) if base_dir else Path(__file__).parent
+    out_dir = base / "dry_run" if dry_run else base
+    out_dir.mkdir(exist_ok=True)
+    if dry_run:
+        global JAY_MAX_DESCRIPTION_FETCHES
+        JAY_MAX_DESCRIPTION_FETCHES = 3000
+
+    feed_state = _load_json(base / FEED_STATE_FILE, {})
+    backlog_run = int(feed_state.get("jay_feed_version", 0) or 0) < JAY_FEED_VERSION
 
     # Per-profile seen stores, loaded fresh each run.
     profile_seen: dict[str, dict] = {}
@@ -3046,12 +3824,17 @@ def run(reset: bool = False) -> list[dict]:
         # Legacy bootstrap for Jay only — the original seen_jobs.json may
         # have been seeded from jobs_digest.txt before profiles existed.
         if p["name"] == "jay" and not profile_seen["jay"]:
-            bootstrap_added = bootstrap_seen_from_digest(profile_seen["jay"])
+            bootstrap_added = bootstrap_seen_from_digest(profile_seen["jay"], base / "jobs_digest.txt")
             if bootstrap_added > 0:
                 print(
                     f"  Bootstrap: seeded {bootstrap_added} ids into jay seen from existing jobs_digest.txt",
                     file=sys.stderr,
                 )
+    jay_checked = {} if reset else _load_json(base / JAY_CHECKED_FILE, {})
+    jay_history = {} if reset else _load_json(base / JAY_HISTORY_FILE, {})
+    # Forget rejections older than twice the re-check window so the file stays small.
+    jay_checked = {k: v for k, v in jay_checked.items()
+                   if _days_between(v, today_iso) < 2 * JAY_CHECKED_TTL_DAYS}
 
     # Global URL dedup across all boards in this run (prevents the same job
     # showing up 5x from 5 boards in one run).
@@ -3059,9 +3842,12 @@ def run(reset: bool = False) -> list[dict]:
     all_jobs: list[dict] = []
 
     print(f"\n{'='*55}", file=sys.stderr)
-    print(f"  Web3 Scraper — {datetime.now().strftime('%Y-%m-%d %H:%M')}", file=sys.stderr)
+    print(f"  Web3 Scraper — {datetime.now().strftime('%Y-%m-%d %H:%M')}"
+          f"{'  (DRY RUN, nothing saved or sent)' if dry_run else ''}", file=sys.stderr)
     for p in PROFILES:
         print(f"  {p['name']:8s} seen on record: {len(profile_seen[p['name']])}", file=sys.stderr)
+    if backlog_run:
+        print("  First run of the upgraded feed: large backlogs are sent as one file", file=sys.stderr)
     print(f"{'='*55}\n", file=sys.stderr)
 
     for fn in SCRAPERS:
@@ -3122,6 +3908,13 @@ def run(reset: bool = False) -> list[dict]:
             block.append(f"💰 {sal}")
         if loc:
             block.append(f"📍 {loc}")
+        # Jay-only extras (other profiles never set these keys)
+        if job.get("_struggling"):
+            block.append(f"⏳ Struggling to hire: {html.escape(job['_struggling'])}")
+        if job.get("also_on"):
+            block.append(f"🔁 Also on: {html.escape(', '.join(job['also_on']))}")
+        if job.get("_check_by_hand"):
+            block.append("🔎 Check by hand: the full ad was hidden, crypto link not confirmed")
         block.append(f"🔗 {display_url}")
         block.append("")
         return block
@@ -3132,28 +3925,75 @@ def run(reset: bool = False) -> list[dict]:
     # new jobs in a single run, treat it as a dedup-state corruption (like
     # the 868-job blast that happened when the GH Actions cache evicted)
     # and write a "needs review" file instead of spamming Telegram.
+    # On the first run of the upgraded feed the backlog check below runs
+    # first, so a big backlog is sent as one file rather than swallowed.
     MAX_JOBS_PER_PROFILE = 200
 
     for p in PROFILES:
         seen = profile_seen[p["name"]]
         matches = p["matches"]
-        digest_path = base / p["digest_file"]
+        digest_path = out_dir / p["digest_file"]
         seen_path = base / p["seen_file"]
+        backlog_path = out_dir / f"backlog_{p['name']}.txt"
+        if backlog_path.exists():
+            backlog_path.unlink()
 
+        def save_seen_state():
+            if dry_run:
+                return
+            _save_seen_for(seen_path, seen)
+            if p["name"] == "jay":
+                _save_json(base / JAY_CHECKED_FILE, jay_checked)
+                _save_json(base / JAY_HISTORY_FILE, jay_history)
+
+        # 1. Candidates: matching and not seen before
+        if p["name"] == "jay":
+            candidates = jay_select(all_jobs, seen, jay_checked, jay_history, today_iso)
+            for line in jay_fetch_summary():
+                print(line, file=sys.stderr)
+        else:
+            # Same order as before: first matching copy of each id wins.
+            candidates, taken = [], set()
+            for job in all_jobs:
+                if not matches(job) or job["_jid"] in seen or job["_jid"] in taken:
+                    continue
+                taken.add(job["_jid"])
+                candidates.append(job)
+
+        def mark_seen(job):
+            for jid in job.get("_member_ids") or [job["_jid"]]:
+                seen[jid] = today_iso
+
+        # 2. One-off backlog after the feed upgrade: mark everything seen and
+        #    send one message plus the full list as a file.
+        if backlog_run and len(candidates) > BACKLOG_MIN_JOBS:
+            for job in candidates:
+                mark_seen(job)
+            lines = [f"📦 <b>{p['label']} backlog, {timestamp}</b>",
+                     f"<i>{len(candidates)} roles</i>", ""]
+            for job in candidates:
+                lines.extend(format_job_block(job))
+            backlog_path.write_text(_plain_digest(lines), encoding="utf-8")
+            digest_path.write_text(
+                f"📦 <b>{p['label']}, {timestamp}</b>\n"
+                f"Backlog after the feed upgrade: {len(candidates)} roles. "
+                f"Full list attached. Normal daily digests start tomorrow.\n",
+                encoding="utf-8",
+            )
+            print(f"\n  → {p['name']:8s} ({p['label']}): backlog of {len(candidates)} sent as a file",
+                  file=sys.stderr)
+            save_seen_state()
+            continue
+
+        # 3. Normal run: HEAD-validate each URL before shipping. Skip if the
+        #    link 404s (aggregator boards like Getro sometimes serve URLs whose
+        #    target job has been removed from that specific portfolio). We
+        #    mark the seen set BEFORE the validation check so dead URLs don't
+        #    keep getting re-validated on every future run.
         new_for_profile: list[dict] = []
         dead_url_count = 0
-        for job in all_jobs:
-            if not matches(job):
-                continue
-            jid = job["_jid"]
-            if jid in seen:
-                continue
-            # HEAD-validate the URL before shipping. Skip if the link 404s
-            # (aggregator boards like Getro sometimes serve URLs whose
-            # target job has been removed from that specific portfolio).
-            # We mark the seen set BEFORE the validation check so dead
-            # URLs don't keep getting re-validated on every future run.
-            seen[jid] = today_iso
+        for job in candidates:
+            mark_seen(job)
             if not url_is_alive(job.get("url", "")):
                 dead_url_count += 1
                 continue
@@ -3174,7 +4014,7 @@ def run(reset: bool = False) -> list[dict]:
                 file=sys.stderr,
             )
             # Still persist the seen set so the *next* run starts clean.
-            _save_seen_for(seen_path, seen)
+            save_seen_state()
             digest_path.write_text(
                 f"<b>{p['label']} — {timestamp}</b>\n"
                 f"Safety cap tripped: {len(new_for_profile)} would-be-new jobs suppressed. "
@@ -3189,7 +4029,7 @@ def run(reset: bool = False) -> list[dict]:
                 f"No new jobs since last run.\n",
                 encoding="utf-8",
             )
-            _save_seen_for(seen_path, seen)
+            save_seen_state()
             continue
 
         # Split into regular vs. big-company jobs (only meaningful for Jay
@@ -3223,25 +4063,68 @@ def run(reset: bool = False) -> list[dict]:
             for job in big_co_jobs:
                 digest_lines.extend(format_job_block(job))
 
+        # Jay only: sites that blocked us with a bot check or sign-in wall
+        if p["name"] == "jay" and JAY_FETCH_STATS["blocked_hosts"]:
+            digest_lines.append(
+                "🔎 Couldn't read full ads on "
+                + ", ".join(sorted(JAY_FETCH_STATS["blocked_hosts"]))
+                + " (bot check or sign-in wall). Worth a look by hand."
+            )
+
         # Always append the search-link footer so the user has a manual
         # fallback to explore platforms we can't reliably scrape
         # (LinkedIn, Twitter, broad Google). Per-profile keywords.
         digest_lines.extend(_render_search_footer(p["name"]))
 
         digest_path.write_text("\n".join(digest_lines), encoding="utf-8")
-        _save_seen_for(seen_path, seen)
+        save_seen_state()
+
+    if dry_run:
+        _write_dry_run_report(all_jobs, out_dir, today_iso)
+    else:
+        _save_json(base / FEED_STATE_FILE, {"jay_feed_version": JAY_FEED_VERSION})
 
     # For backward compat with anyone running the script locally and piping
     # stdout to a file, also echo Jay's digest to stdout.
-    jay_path = base / "jobs_digest.txt"
+    jay_path = out_dir / "jobs_digest.txt"
     if jay_path.exists():
         print(jay_path.read_text(encoding="utf-8"))
 
     return all_jobs
 
 
+def _write_dry_run_report(all_jobs: list[dict], out_dir: Path, today_iso: str) -> None:
+    """Dry run only: Jay's decision on EVERY job in the pool, ignoring what
+    was already sent, so the test cases in CLAUDE.md can be checked."""
+    report: list = []
+    kept = jay_select(all_jobs, {}, {}, {}, today_iso, ignore_state=True, report=report)
+    lines = ["Jay feed dry-run report (every job in today's pool, ignoring what was already sent)", ""]
+    lines.append(f"KEPT after merging duplicates: {len(kept)}")
+    for job in kept:
+        extra = []
+        if job.get("also_on"):
+            extra.append("also on " + ", ".join(job["also_on"]))
+        if job.get("_struggling"):
+            extra.append("struggling: " + job["_struggling"])
+        if job.get("_company_filled"):
+            extra.append("company filled in")
+        if job.get("_check_by_hand"):
+            extra.append("check by hand")
+        lines.append(f"  KEEP | {job.get('title','')} | {job.get('company','') or '?'} | "
+                     f"{', '.join(extra)} | {job.get('url','')}")
+    lines += ["", "All decisions:"]
+    label = {True: "KEEP", False: "DROP", None: "LATER"}
+    for decision, reason, job in sorted(report, key=lambda r: (str(r[0]), r[2].get("company", ""))):
+        lines.append(f"  {label[decision]:5s} | {reason} | {job.get('title','')} | "
+                     f"{job.get('company','') or '?'} | {job.get('source','')} | {job.get('url','')}")
+    (out_dir / "jay_report.txt").write_text("\n".join(lines) + "\n", encoding="utf-8")
+    print(f"  Dry run: wrote {out_dir / 'jay_report.txt'}", file=sys.stderr)
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--reset", action="store_true")
+    parser.add_argument("--dry-run", action="store_true",
+                        help="write digests to ./dry_run/ and save no state")
     args = parser.parse_args()
-    run(reset=args.reset)
+    run(reset=args.reset, dry_run=args.dry_run)
