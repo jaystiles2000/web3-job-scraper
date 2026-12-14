@@ -3574,6 +3574,8 @@ def _resolve_full_description(job: dict, original: dict | None = None) -> tuple[
 
 
 JAY_GARBLED_TITLE_LEN = 100
+# "#081HeliusSenior Backend Engineer..." (list number glued to the company)
+_GARBLED_TITLE_RE = re.compile(r"#\d{2,4}[A-Za-z]")
 
 
 def jay_evaluate(job: dict, original: dict | None = None):
@@ -3603,7 +3605,8 @@ def jay_evaluate(job: dict, original: dict | None = None):
         # Some list pages (BlockchainWorks) jam the whole job card into the
         # title. Show the ad's own title instead.
         ad_title = info.get("title", "")
-        if len(title) > JAY_GARBLED_TITLE_LEN and 3 <= len(ad_title) <= JAY_GARBLED_TITLE_LEN:
+        garbled = len(title) > JAY_GARBLED_TITLE_LEN or _GARBLED_TITLE_RE.match(title)
+        if garbled and 3 <= len(ad_title) <= JAY_GARBLED_TITLE_LEN:
             job["title"] = ad_title
         job["_desc_read"] = bool(desc)
         job["_unreadable_for_good"] = bool(info.get("hidden") or info.get("blocked"))
@@ -3789,6 +3792,41 @@ def jay_read_order(all_jobs: list[dict]) -> list[dict]:
     return sorted(all_jobs, key=rank)
 
 
+def _flat(s: str) -> str:
+    return re.sub(r"[^a-z0-9]", "", (s or "").lower())
+
+
+def tidy_jay_job(job: dict) -> None:
+    """Fix display problems some site readers leave in Jay's copy of a job:
+    - web3.career puts the location in the company ("Helius 📍 United States")
+    - Ethereum Job Board glues the title onto the company
+      ("Matter Labs Senior Software Engineer Production")
+    - some LinkedIn titles arrive with broken characters ("â€”" for a dash)"""
+    title = job.get("title", "") or ""
+    if re.search(r"â€|Ã.", title):
+        try:
+            job["title"] = title = title.encode("cp1252").decode("utf-8")
+        except (UnicodeEncodeError, UnicodeDecodeError):
+            pass
+    company = (job.get("company", "") or "").strip()
+    if "📍" in company:
+        company, _, place = company.partition("📍")
+        company = company.strip()
+        if place.strip() and not (job.get("location") or "").strip():
+            job["location"] = place.strip()
+    c_flat, t_flat = _flat(company), _flat(title)
+    if len(t_flat) >= 8 and len(c_flat) > len(t_flat) and c_flat.endswith(t_flat):
+        keep, n, words = len(c_flat) - len(t_flat), 0, company.split()
+        for i, word in enumerate(words):
+            n += len(_flat(word))
+            if n == keep:
+                company = " ".join(words[: i + 1])
+                break
+            if n > keep:
+                break
+    job["company"] = company
+
+
 def jay_select(all_jobs: list[dict], seen: dict, checked: dict, history: dict,
                today_iso: str, ignore_state: bool = False, report: list | None = None) -> list[dict]:
     """Pick Jay's new roles for this run.
@@ -3801,6 +3839,7 @@ def jay_select(all_jobs: list[dict], seen: dict, checked: dict, history: dict,
     for job in jay_read_order(all_jobs):
         jid = job["_jid"]
         copy = dict(job)
+        tidy_jay_job(copy)
         if not ignore_state:
             if jid in seen:
                 ats = ats_job_id(job.get("url", ""))

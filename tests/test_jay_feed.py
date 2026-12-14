@@ -360,7 +360,52 @@ def test_garbled_list_title_replaced_by_the_ads_own_title(web):
     assert titles(out) == [("Senior Software Engineer - Rust - Backend", "Kraken")]
 
 
+def test_short_garbled_title_with_list_number_is_replaced(web):
+    j = job("#081HeliusSenior Backend EngineerThe Best Solana RPCsRustSolanaCompetitiveRemote · 131d", "",
+            "https://blockchain.works-hub.com/jobs/remote-senior-backend-engineer-342", "BlockchainWorks")
+    web.jsonld_page(j["url"], "Solana RPC backend in Rust.", company="Helius", title="Senior Backend Engineer")
+    assert titles(select([j])) == [("Senior Backend Engineer", "Helius")]
+
+
 def test_normal_title_is_kept_even_if_the_ad_words_it_differently(web):
     j = job("Senior Rust Engineer", "", "https://cryptojobslist.com/jobs/senior-rust-engineer-at-acme", "CryptoJobsList")
     web.jsonld_page(j["url"], "Rust for our Solana programs.", company="Acme Chain", title="Sr. Rust Eng (Remote)")
     assert titles(select([j])) == [("Senior Rust Engineer", "Acme Chain")]
+
+
+# ---------------------------------------------------------------------------
+# Tidying company names and titles from site readers
+# ---------------------------------------------------------------------------
+
+def test_web3career_location_in_company_does_not_block_merge(web):
+    ats = job("Senior Rust Engineer, Privacy", "Helius", f"https://jobs.ashbyhq.com/helius/{HELIUS_PRIVACY}", "Direct")
+    web.ashby_ad("helius", HELIUS_PRIVACY, "Helius is the leading Solana RPC platform. Rust required.")
+    w3c = job("Senior Rust Engineer Privacy", "Helius 📍 United States",
+              "https://web3.career/senior-rust-engineer-privacy-helius/156534", "Web3.career")
+    out = select([w3c, ats])
+    assert len(out) == 1
+    assert out[0]["company"] == "Helius"
+    assert out[0]["also_on"] == ["web3.career"]
+
+
+@pytest.mark.parametrize("company,title,expected_company,expected_location", [
+    ("Phaxis 📍 Charlotte, NC, United States", "Security Lead", "Phaxis", "Charlotte, NC, United States"),
+    ("Matter Labs Senior Software Engineer Production", "Senior Software Engineer, Production", "Matter Labs", ""),
+    ("Spruceid Seniorstaff Forward Deployed Engineer Mobile", "Senior/Staff Forward-Deployed Engineer (Mobile)",
+     "Spruceid", ""),
+    ("Rust Labs", "Rust Labs", "Rust Labs", ""),
+    ("Helius", "Senior Rust Engineer", "Helius", ""),
+])
+def test_tidy_company(company, title, expected_company, expected_location):
+    j = {"title": title, "company": company, "location": ""}
+    w.tidy_jay_job(j)
+    assert (j["company"], j["location"]) == (expected_company, expected_location)
+
+
+def test_tidy_fixes_broken_characters_in_title():
+    j = {"title": "Rust Blockchain Developer â€” Autheo", "company": "Autheo"}
+    w.tidy_jay_job(j)
+    assert j["title"] == "Rust Blockchain Developer — Autheo"
+    j = {"title": "Ingeniero de código Rust", "company": "Acme"}
+    w.tidy_jay_job(j)
+    assert j["title"] == "Ingeniero de código Rust"
