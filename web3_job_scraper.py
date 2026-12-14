@@ -1872,7 +1872,8 @@ CRYPTO_COMPANIES_GREENHOUSE = [
     # --- Discovered from patch list via tools/discover_patch_company_boards.py
     ("Jump Crypto",         "jumpcrypto"),
     ("OpenZeppelin",        "openzeppelin"),
-    ("Sonic SVM",           "sonic"),
+    # Removed Dec 2026: ("Sonic SVM", "sonic") pointed at an unrelated
+    # construction company (roles like "Plant Closeout Specialist").
     ("Honeycomb Protocol",  "honeycomb"),
     ("Eclipse",             "eclipse"),
     ("Foundry Digital",     "foundry"),
@@ -1935,7 +1936,8 @@ CRYPTO_COMPANIES_ASHBY = [
     ("Helius",              "helius"),
     ("Magic Eden",          "magiceden"),
     ("Pyth Network",        "pythnetwork"),
-    ("Render Network",      "render"),
+    # Removed Dec 2026: ("Render Network", "render") is Render the cloud
+    # hosting company, not the Render Network DePIN project.
     ("Squads",              "squads"),
     ("Switchboard",         "switchboard"),
     ("Syndica",             "syndica"),
@@ -1989,7 +1991,8 @@ CRYPTO_COMPANIES_LEVER = [
     ("Jito",            "jito"),
     ("MoonPay",         "moonpay"),
     ("Renegade",        "renegade"),
-    ("Zeta Markets",    "zeta"),
+    # Removed Dec 2026: ("Zeta Markets", "zeta") is Zeta the Indian fintech
+    # (zeta.tech), not the Solana perps exchange.
     ("InfStones",       "infstones"),
     ("Maple Finance",   "maple-finance"),
     ("Basis Markets",   "basis"),
@@ -2547,7 +2550,7 @@ SOLANA_ECOSYSTEM_COMPANIES: set[str] = {
     # DEX / AMM / order books
     "jupiter", "jupiter exchange", "raydium", "orca", "saber",
     "openbook", "phoenix", "ellipsis labs", "drift", "drift protocol",
-    "drift trade", "zeta", "zeta markets", "mango", "mango markets",
+    "drift trade", "zeta markets", "mango", "mango markets",
     "cypher", "cypher protocol", "01 protocol", "01 exchange",
     "tensor", "tensor foundation", "tensor.trade", "magic eden",
     "hadeswap", "hyperspace", "solanart", "holaplex",
@@ -2567,7 +2570,7 @@ SOLANA_ECOSYSTEM_COMPANIES: set[str] = {
     "star atlas", "aurory", "stepn", "audius", "matrica labs",
     "bitsong", "fimo", "pump.fun", "moonshot.money", "moonshot",
     # DePIN
-    "helium", "nova labs", "render", "render network", "hivemapper",
+    "helium", "nova labs", "render network", "hivemapper",
     "grass", "grass.io", "dawn", "dawn internet", "wifimap",
     "natix", "powerledger",
     # Trading / market making (Solana-heavy)
@@ -2591,7 +2594,7 @@ SOLANA_ECOSYSTEM_COMPANIES: set[str] = {
     # --- Additions May 2026 — recent SVM/Solana ecosystem launches +
     # companies on Jay's patch DB that weren't here yet.
     "eclipse", "eclipse labs", "eclipse foundation",
-    "sonic", "sonic svm", "sonic labs",
+    "sonic svm", "sonic labs",
     "monad", "monad labs", "monad foundation",
     "berachain", "berachain foundation",
     "succinct", "succinct labs",
