@@ -1,0 +1,263 @@
+"""Jay's feed rules and the CLAUDE.md test cases (25 Nov to 13 Dec 2026)."""
+import pytest
+
+import web3_job_scraper as w
+from conftest import job
+
+TODAY = "2026-12-14"
+
+HELIUS_PRIVACY = "fbe6a0fa-e4b1-4d3f-857c-01be00738d5f"
+HELIUS_BACKEND = "2548cac4-348b-4103-8f8c-79c510fbd009"
+HELIUS_STAFF = "fff1e597-ca3c-48aa-a171-d68c624419da"
+
+
+def select(jobs, seen=None, checked=None, history=None, today=TODAY):
+    return w.jay_select(jobs, {} if seen is None else seen, {} if checked is None else checked,
+                        {} if history is None else history, today)
+
+
+def titles(selected):
+    return sorted((j["title"], j.get("company", "")) for j in selected)
+
+
+# ---------------------------------------------------------------------------
+# Keyword rules
+# ---------------------------------------------------------------------------
+
+@pytest.mark.parametrize("text,expected", [
+    ("Senior Rust Engineer", {"rust"}),
+    ("We build trust with our partners", set()),
+    ("Rust-based backend, Rust/Go", {"rust"}),
+    ("Solana Program Engineer", {"solana"}),
+    ("Store manager, Solana Beach, CA", set()),
+    ("Leasing agent at the Shoppes at Solana", set()),
+    ("SVM model for credit scoring", set()),
+    ("Experience with the Anchor framework", {"anchor"}),
+    ("anchor-lang and Rust", {"anchor", "rust"}),
+    ("Rust/Anchor programs", {"anchor", "rust"}),
+    ("You will anchor the team", set()),
+    ("Anchorage Digital is hiring a compliance analyst", set()),
+    ("Anchor Protocol alumni welcome", set()),
+    ("Write on-chain programs in Anchor for Solana. Also do code review.", {"anchor", "solana"}),
+])
+def test_keyword_hits(text, expected):
+    assert w.jay_keyword_hits(text) == expected
+
+
+def test_company_name_is_never_searched(web):
+    """Anchor Co-Living matched 'anchor' in the old feed."""
+    j = job("Live-In Care Coordinator", "Anchor Co-Living",
+            "https://www.linkedin.com/jobs/view/live-in-care-coordinator-at-anchor-co-living-4495440314",
+            "LinkedIn")
+    web.add_html(j["url"], "<div class='show-more-less-html__markup'>Care home role, help residents daily.</div>")
+    assert select([j]) == []
+
+
+def test_rust_needs_crypto_context(web):
+    """A Rust ad on a generalist VC board is only kept if the ad shows crypto."""
+    plain = job("Backend Engineer", "Healthco", "https://talent.octopusventures.com/companies/healthco/jobs/1-backend",
+                "Octopus Ventures")
+    web.getro_job_page(plain["url"], "Rust services for patient records.", "Healthco")
+    crypto = job("Backend Engineer", "Chainco", "https://talent.octopusventures.com/companies/chainco/jobs/2-backend",
+                 "Octopus Ventures")
+    web.getro_job_page(crypto["url"], "Rust services for our blockchain settlement layer.", "Chainco")
+    assert titles(select([plain, crypto])) == [("Backend Engineer", "Chainco")]
+
+
+def test_crypto_only_board_gives_context(web):
+    j = job("Backend Engineer", "Someco", "https://jobs.solana.com/companies/someco/jobs/3-backend", "SolanaJobs")
+    web.getro_job_page(j["url"], "Strong Rust skills needed.", "Someco")
+    assert len(select([j])) == 1
+
+
+# ---------------------------------------------------------------------------
+# Must disappear
+# ---------------------------------------------------------------------------
+
+def test_wrong_boards_are_not_scraped():
+    boards = w.CRYPTO_COMPANIES_ASHBY + w.CRYPTO_COMPANIES_LEVER + w.CRYPTO_COMPANIES_GREENHOUSE
+    slugs = {(c, s) for c, s in boards}
+    assert ("Render Network", "render") not in slugs
+    assert ("Zeta Markets", "zeta") not in slugs
+    assert ("Sonic SVM", "sonic") not in slugs
+    for bare in ("render", "zeta", "sonic"):
+        assert bare not in w.SOLANA_ECOSYSTEM_COMPANIES
+
+
+@pytest.mark.parametrize("title,company,url,setup", [
+    ("Paid Media Manager", "Render Network", "https://jobs.ashbyhq.com/render/566c3a20-bfc3-4ba0-a6f4-d378e05a5525",
+     lambda web: web.ashby_ad("render", "566c3a20-bfc3-4ba0-a6f4-d378e05a5525", "Render is the cloud for developers.")),
+    ("Senior Director of Engineering, Runtime", "Render Network",
+     "https://jobs.ashbyhq.com/render/e95722d4-2c08-42d7-840c-3f718cb515fd",
+     lambda web: web.ashby_ad("render", "e95722d4-2c08-42d7-840c-3f718cb515fd", "Lead our cloud runtime team.")),
+    ("Senior Manager Legal", "Zeta Markets", "https://jobs.lever.co/zeta/17bc3788-4101-4c32-b852-6a1650115b46",
+     lambda web: web.lever_ad("zeta", "17bc3788-4101-4c32-b852-6a1650115b46", "Zeta is a banking tech company.")),
+    ("Plant Closeout Specialist", "Sonic SVM", "https://job-boards.greenhouse.io/sonic/jobs/4392689",
+     lambda web: web.greenhouse_ad("sonic", "4392689", "Close out construction projects at our plants.")),
+])
+def test_old_noise_disappears_even_if_it_slipped_back_in(web, title, company, url, setup):
+    """Even if a wrong-company ad reached the pool another way, the allowlist
+    shortcut is gone, so it needs Solana or Rust in the ad itself."""
+    setup(web)
+    assert select([job(title, company, url, "Direct")]) == []
+
+
+# ---------------------------------------------------------------------------
+# Must stay
+# ---------------------------------------------------------------------------
+
+def test_helius_privacy_role_shown_once_with_copies_merged(web):
+    ats = job("Senior Rust Engineer, Privacy", "Helius", f"https://jobs.ashbyhq.com/helius/{HELIUS_PRIVACY}", "Direct")
+    web.ashby_ad("helius", HELIUS_PRIVACY, "Helius is the leading Solana RPC platform. Rust required.")
+    w3c = job("Senior Rust Engineer Privacy", "Helius", "https://web3.career/senior-rust-engineer-privacy-helius/156534",
+              "Web3.career")
+    defi = job("Senior Rust Engineer, Privacy", "", "https://defi-jobs.xyz/jobs/33474630", "DeFiJobsXYZ")
+    web.jsonld_page(defi["url"], "Helius builds Solana infrastructure. Senior Rust engineer.", company="Helius")
+    out = select([w3c, defi, ats])
+    assert len(out) == 1
+    kept = out[0]
+    assert kept["url"].startswith("https://jobs.ashbyhq.com/helius/")
+    assert kept["also_on"] == ["defi-jobs.xyz", "web3.career"]
+
+
+def test_helius_backend_roles_stay(web):
+    jobs = [
+        job("Senior Backend Engineer, Data Platform", "Helius", f"https://jobs.ashbyhq.com/helius/{HELIUS_BACKEND}", "Direct"),
+        job("Staff Backend Engineer, Data Platform", "Helius", f"https://jobs.ashbyhq.com/helius/{HELIUS_STAFF}", "Direct"),
+    ]
+    web.ashby_ad("helius", HELIUS_BACKEND, "Build data pipelines over Solana blocks in Rust.")
+    web.ashby_ad("helius", HELIUS_STAFF, "Own our Solana data platform.")
+    assert len(select(jobs)) == 2
+
+
+def test_delphi_blockchain_engineer_stays(web):
+    j = job("Blockchain Engineer", "Solana",
+            "https://jobs.delphiventures.io/jobs/companies/solana-2/jobs/100834870-blockchain-engineer",
+            "Delphi Ventures")
+    web.getro_job_page(j["url"], "Work on Solana validator client performance.", "Solana Foundation")
+    out = select([j])
+    assert titles(out) == [("Blockchain Engineer", "Solana")]
+
+
+def test_zama_shown_once_with_copies_merged(web):
+    cjl = job("Solana Program Engineer", "Zama", "https://cryptojobslist.com/jobs/solana-program-engineer-remote-at-zama",
+              "CryptoJobsList")
+    w3c = job("Solana Program Engineer", "Zama", "https://web3.career/solana-program-engineer-zama/156736", "Web3.career")
+    out = select([cjl, w3c])
+    assert len(out) == 1
+    assert out[0]["also_on"]
+
+
+def test_solana_developer_gets_company_filled_in(web):
+    j = job("Solana Developer - Within European timezone", "",
+            "https://www.cryptojobs.com/job/solana-developer-within-european-timezone-4659", "CryptoJobs.com")
+    web.jsonld_page(j["url"], "Build Solana programs in Rust.", company="Example Chain Ltd")
+    out = select([j])
+    assert len(out) == 1
+    assert out[0]["company"] == "Example Chain Ltd"
+
+
+# ---------------------------------------------------------------------------
+# Keep only if the full ad mentions Solana or Rust
+# ---------------------------------------------------------------------------
+
+KEEP_IF = [
+    ("Creative Operations Manager", "Phantom", "https://jobs.ashbyhq.com/phantom/d64dd80a-8745-482e-9da3-797cf51b003b"),
+    ("Junior Brand Designer", "Phantom", "https://jobs.ashbyhq.com/phantom/e9b7f265-ea29-40f9-91df-f38950d64526"),
+    ("People Ops Generalist", "Helius", "https://jobs.ashbyhq.com/helius/0b1c2d3e-4f50-6172-8394-a5b6c7d8e9f0"),
+    ("Infrastructure Engineer", "Privy", "https://cryptojobslist.com/jobs/infrastructure-engineer-privy-new-york-at-privy"),
+    ("Social & Content Marketing, Stripe Crypto", "Privy",
+     "https://cryptojobslist.com/jobs/social-content-marketing-stripe-new-york-at-privy"),
+    ("Account Executive", "Turnkey", "https://www.linkedin.com/jobs/view/account-executive-at-turnkey-4496367710"),
+    ("Senior Backend Engineer (Ondo Stocks)", "Ondo Finance",
+     "https://www.linkedin.com/jobs/view/senior-backend-engineer-ondo-stocks-at-ondo-finance-4498309953"),
+    ("Data Scientist", "Solana", "https://jobs.delphiventures.io/jobs/companies/solana-2/jobs/100753863-data-scientist"),
+]
+
+
+def _serve(web, url, text):
+    if "ashbyhq" in url:
+        slug, jid = url.rstrip("/").split("/")[-2:]
+        web.ashby_ad(slug, jid, text)
+    elif "linkedin" in url:
+        web.add_html(url, f"<div class='show-more-less-html__markup'>{text}</div>")
+    elif "/companies/" in url:
+        web.getro_job_page(url, text, "Org")
+    else:
+        web.jsonld_page(url, text)
+
+
+@pytest.mark.parametrize("title,company,url", KEEP_IF)
+def test_keep_only_if_ad_mentions_solana_or_rust(web, title, company, url):
+    source = {"cryptojobslist": "CryptoJobsList", "linkedin": "LinkedIn",
+              "delphi": "Delphi Ventures"}.get(next((k for k in ("cryptojobslist", "linkedin", "delphi") if k in url), ""),
+                                               "Direct")
+    _serve(web, url, "Our crypto wallet team is growing. You will run campaigns and events.")
+    checked = {}
+    assert select([job(title, company, url, source)], checked=checked) == []
+    assert len(checked) == 1, "should be dropped because the ad was read, not because it failed"
+
+    w._JAY_DESC_CACHE.clear()
+    _serve(web, url, "Our crypto team builds on Solana and writes Rust.")
+    assert len(select([job(title, company, url, source)])) == 1
+
+
+# ---------------------------------------------------------------------------
+# Seen, checked, struggling to hire
+# ---------------------------------------------------------------------------
+
+def test_seen_roles_are_not_resent_and_copies_are_marked(web):
+    ats = job("Senior Rust Engineer, Privacy", "Helius", f"https://jobs.ashbyhq.com/helius/{HELIUS_PRIVACY}", "Direct")
+    web.ashby_ad("helius", HELIUS_PRIVACY, "Solana and Rust.")
+    seen = {ats["_jid"]: "2026-12-01"}
+    w3c = job("Senior Rust Engineer Privacy", "Helius", "https://web3.career/senior-rust-engineer-privacy-helius/1",
+              "Web3.career")
+    assert select([ats, w3c], seen=seen) == []
+    assert w3c["_jid"] in seen
+
+
+def test_rejected_ads_are_not_reread_for_a_month(web):
+    j = job("Account Executive", "Turnkey", "https://jobs.ashbyhq.com/turnkey/11111111-2222-3333-4444-555555555555",
+            "Direct")
+    web.ashby_ad("turnkey", "11111111-2222-3333-4444-555555555555", "Sell our crypto wallet infrastructure.")
+    checked = {}
+    assert select([j], checked=checked) == []
+    assert checked == {j["_jid"]: TODAY}
+    web.requested.clear()
+    w._JAY_DESC_CACHE.clear()
+    assert select([j], checked=checked, today="2026-12-20") == []
+    assert web.requested == []
+
+
+def test_unreadable_ad_is_retried_next_run(web):
+    j = job("Marketing Lead", "", "https://web3.career/marketing-lead/1", "Web3.career")
+    checked = {}
+    assert select([j], checked=checked) == []
+    assert checked == {}
+
+
+def test_struggling_to_hire_old_posting(web):
+    j = job("Senior Rust Engineer", "Helius", f"https://jobs.ashbyhq.com/helius/{HELIUS_PRIVACY}", "Direct",
+            posted_at="2026-04-01")
+    out = select([j])
+    assert out[0]["_struggling"].startswith("open since Apr 2026")
+
+
+def test_struggling_to_hire_repost(web):
+    old_id = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
+    j = job("Senior Rust Engineer", "Helius", f"https://jobs.ashbyhq.com/helius/{HELIUS_PRIVACY}", "Direct")
+    seen = {j["_jid"]: "2026-10-01"}
+    history = {j["_jid"]: {"first_seen": "2026-10-01", "ats": f"ashby:helius:{old_id}"}}
+    out = select([j], seen=seen, history=history)
+    assert len(out) == 1 and out[0]["_struggling"] == "reposted"
+    assert history[j["_jid"]]["ats"] == f"ashby:helius:{HELIUS_PRIVACY}"
+    # Same ad again tomorrow: not resent.
+    assert select([j], seen=seen, history=history, today="2026-12-15") == []
+
+
+def test_linkedin_sign_in_wall_is_flagged_not_bypassed(web):
+    j = job("Rust Engineer", "Someco", "https://www.linkedin.com/jobs/view/rust-engineer-at-someco-123", "LinkedIn")
+    web.add_html(j["url"], "<html>Sign in</html>", final_url="https://www.linkedin.com/authwall?trk=x")
+    out = select([j])
+    assert len(out) == 1 and out[0]["_check_by_hand"]
+    assert web.requested == [j["url"]]  # one polite try, no retries or workarounds

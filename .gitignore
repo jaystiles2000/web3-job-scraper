@@ -4,3 +4,7 @@ __pycache__/
 # Discovery script artefacts — generated locally, not for the repo
 discovery_output.txt
 discovery_log.txt
+
+# Dry-run output and one-off backlog files (never committed)
+dry_run/
+backlog_*.txt
