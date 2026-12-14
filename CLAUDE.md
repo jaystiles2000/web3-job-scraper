@@ -1,0 +1,140 @@
+# CLAUDE.md: web3 job scraper and BD watcher
+
+## Who this is for
+
+This repo belongs to Jay, a Principal Consultant at a crypto recruitment agency covering Solana and Rust engineering. Jay is not a developer.
+
+- Explain every change in plain English: what it does and why.
+- Keep changes small and work through them one step at a time (see Build order).
+- Never push to `main`. Open a pull request for every change so Jay can approve it.
+- Before opening a PR, run the changed scraper in dry-run mode and show Jay a sample of what it would send.
+
+## What's in this repo
+
+| Path | What it does |
+|---|---|
+| `web3_job_scraper.py` | Daily job scraper, run by `.github/workflows/scraper.yml`. Builds a Telegram digest per profile: `jay` (Solana/Rust), `hugo` (Rust, crypto-wide) and `jay_personal` (market map). |
+| `bd-watcher/` | Watcher that should check each target company's own careers board twice a day and alert on new roles. Run by `.github/workflows/bd-watcher.yml`. |
+| `raises_scraper.py` | Funding raises scraper. It is no longer scheduled because it was removed from `scraper.yml` on 13 Apr 2026. |
+| `tools/discover_patch_company_boards.py` | Helper for finding which job board each company uses. |
+| `seen_jobs_*.json`, `jobs_digest_*.txt` | Dedupe state and digests per profile. Some belong to other team members. Don't delete them. |
+
+Jay's own web app (the "Patch app") reads `jobs_digest.txt` through its raw GitHub URL. Don't rename or move that file without telling Jay, and flag that this link breaks if the repo goes private.
+
+## Known problems (found Dec 2026)
+
+1. **Wrong boards.** In the `CRYPTO_COMPANIES_*` lists:
+   - "Render Network" points at Ashby `render`, which is almost certainly Render the cloud host.
+   - "Zeta Markets" points at Lever `zeta`, which is Zeta the Indian fintech (zeta.tech).
+   - "Sonic SVM" points at Greenhouse `sonic`, which posts roles like "Plant Closeout Specialist".
+
+   All three are also in `SOLANA_ECOSYSTEM_COMPANIES`, so every role on those boards gets through. Check every board mapping, not just these three.
+2. **Allowlist shortcut.** `_matches_jay` passes any role at a `SOLANA_ECOSYSTEM_COMPANIES` company without reading the ad.
+3. **Title-only matching for most sources.** `_description_for` only fetches descriptions for Greenhouse, Lever and Ashby URLs. Aggregators, Getro boards (including jobs.solana.com) and LinkedIn are judged on the title alone.
+4. **Getro reader only sees the first batch.** `_getro` only parses the jobs in the first page of HTML.
+5. **Company names in the keyword check.** The match runs against company names too, so "Anchor Co-Living" matched `anchor`.
+6. **Duplicates and missing companies.** The same role arrives from several sources (for example web3.career and defi-jobs.xyz), and some posts have no company name.
+7. **bd-watcher has never watched anything.** All ~150 entries in `companies.yaml` still have `ats: null` because discovery never filled them in, and `state.json` hasn't changed since 10 Jul 2026. "Sanctum" is listed twice.
+8. **raises_scraper.py reads news headlines**, so it posts market news like lawsuits and fund flows instead of funding rounds.
+9. **The repo is public.** Secrets are correctly stored as GitHub Actions secrets, but the target lists and feeds are visible to anyone.
+
+## Rules for Jay's job feed (profile `jay`)
+
+Show a role if its title **or full description**:
+
+- mentions **Solana**, and the company or role is crypto, web3, blockchain or digital assets, **or**
+- mentions **Rust** as a whole word (so "trust" doesn't count), and the company or role is crypto, web3, blockchain or digital assets.
+
+Further rules:
+
+- **Any role type counts:** engineering, CTO, marketing, ops, legal and so on.
+- **Read the full description for every source.** Follow aggregator and Getro links through to the original ad (usually on the company's ATS) and fetch the description from there. Fill in missing company names from the original ad.
+- **De-duplicate** by company plus normalised title.
+- **Tag every role** as one of:
+  - **CLIENT**: a Plexus client. Still shown.
+  - **TARGET**: on the target list.
+  - **NEW**: on neither list.
+- **Flag "struggling to hire"** on roles open 6+ months or reposted.
+- **Overlap with Hugo's Rust feed is expected and fine.** Don't change the `hugo` or `jay_personal` profiles unless Jay asks.
+
+**Anchor** only counts as the Solana framework. That means phrases like "Anchor framework", `anchor-lang`, "Rust/Anchor", "Anchor (Solana)", or "Anchor" in the same sentence as Solana or Rust. Never match company names (Anchorage Digital, Anchor Co-Living, Anchor Protocol) or ordinary English ("anchor the team").
+
+### Test cases (from Jay's Telegram digest, 25 Nov to 13 Dec 2026)
+
+**Must disappear:**
+- Every role from Ashby `render`: Paid Media Manager, Software Engineer Cloud Infrastructure, Technical Recruiter, Software Engineer Build Performance, Staff Product Analyst, Senior Brand Designer, Senior Director of Engineering Runtime.
+- Every role from Lever `zeta`: Senior Manager Legal, Sr. Associate Data Privacy, Technical Support Engineer I/II, Senior Director Product and Solutions Engineering.
+- Every role from Greenhouse `sonic`: Plant Closeout Specialist, LMS Administrator, Training and Organizational Development Manager.
+- Anchor Co-Living, Live-In Care Coordinator.
+
+**Must stay:**
+- Helius Senior Rust Engineer, Privacy. Show it once, with the web3.career and defi-jobs.xyz copies merged into it.
+- Helius Senior and Staff Backend Engineer, Data Platform.
+- Blockchain Engineer from the Solana listing on the Delphi board.
+- Zama Solana Program Engineer. Show it once, with the cryptojobslist and web3.career copies merged.
+- "Solana Developer, Within European timezone", with its company name filled in.
+
+**Keep only if the full description mentions Solana or Rust:**
+- Phantom Creative Operations Manager and Junior Brand Designer
+- Helius People Ops Generalist
+- Privy Infrastructure Engineer and Social & Content Marketing
+- Turnkey Account Executive
+- Ondo Senior Backend Engineer
+- the Solana Data Scientist listing
+
+## Growing the target list
+
+- **Who gets proposed:** only companies with at least one ad that mentions **Solana or Anchor** (the framework). Rust-only companies still appear in the feed but are never proposed.
+- **Approval:** proposals go into a weekly list for Jay. Companies he approves join the target list, and discovery runs automatically so the watcher starts tracking their careers board.
+- **Sources for proposals:**
+  - NEW companies from the job feed
+  - Solana raises
+  - the VC and ecosystem job boards already scraped
+  - later, a weekly search of Ashby, Greenhouse and Lever job pages for Solana roles, using the Claude API web search tool
+
+## Clients
+
+The Plexus client list records each client as active or lapsed.
+
+- **Active client:** tag its roles CLIENT and add "check owner before contacting".
+- **Lapsed client:** treat it as a normal BD target.
+- **Candidates currently at a client:** show them with a "tread carefully" flag.
+
+Never exclude anyone automatically.
+
+## Data and safety
+
+- While the repo is public, never commit the client list, target list or any personal data. Read them from the Google Sheet using credentials held in secrets.
+- No logged-in LinkedIn scraping. Don't bypass CAPTCHAs or bot checks. Flag those sites for Jay to check by hand.
+- This repo sends alerts only. Nothing here sends outreach to candidates or clients.
+- Keep request delays, timeouts and the failure-ratio warnings.
+- Any text written for Jay (alerts, emails) is plain English with no em dashes and no semicolons.
+
+## Build order
+
+1. **Fix Jay's job feed** (problems 1 to 6). Pass the test cases above.
+2. **Get bd-watcher working.**
+   - Run discovery.
+   - Merge its company list with Jay's target list into one list. Jay will upload the target list in the session. Don't commit it.
+   - Add a reader for custom careers pages. For example, careers.r3.com runs on Teamtailor. Use Playwright to load the page, then the Claude API to extract each job's title, link and description. Only do this when the page has changed since the last check.
+3. **Proposed companies.** Set up a Google Sheet, reached through a Google service account, with three tabs:
+   - Targets
+   - Clients, with an active/lapsed status
+   - Proposals, with an Approve column
+4. **Raises.**
+   - Put the scraper back on a schedule.
+   - Switch from news headlines to funding-round data. The RootData endpoint already in `raises_scraper.py` is a start, and DefiLlama raises include a chains field.
+   - Keep only Solana-related rounds from seed to Series B. Ignore market news.
+5. **Email alerts.** Send the same "act today" alerts as Telegram, from Jay's Google account using a Gmail app password, to his work Outlook address.
+6. **Repo privacy.** If Jay makes the repo private, update how the Patch app fetches the digest.
+
+## Secrets (GitHub Actions)
+
+**Already set:** `TELEGRAM_TOKEN`, `TELEGRAM_CHAT_ID`, `TELEGRAM_CHAT_ID_HUGO`, `TELEGRAM_CHAT_ID_JAY_PERSONAL`.
+
+**To add when needed:**
+- Step 2: `ANTHROPIC_API_KEY`
+- Step 3: `GOOGLE_SERVICE_ACCOUNT_JSON` and `SHEET_ID`
+- Step 5: `GMAIL_ADDRESS`, `GMAIL_APP_PASSWORD` and `ALERT_EMAIL_TO`
+
+Ask Jay to add each secret himself in Settings, then Secrets and variables, then Actions. Never ask for secret values in chat.
