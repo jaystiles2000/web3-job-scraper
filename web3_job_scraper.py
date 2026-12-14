@@ -3056,14 +3056,19 @@ from company_names import normalise_company
 
 JAY_FEED_VERSION = 2
 
-# Getro boards that only list crypto companies. A role on one of these has
+# Boards that only list crypto roles (on top of PURE_CRYPTO_SOURCES, which
+# Hugo's feed also uses and is left alone). A role on one of these has
 # crypto context even if the ad itself never says "crypto". Generalist VC
 # boards (Octopus Ventures, BITKRAFT, Fabric VC ...) are deliberately left
 # out: there the ad itself has to show crypto.
 JAY_CRYPTO_BOARD_SOURCES = {
+    # Getro boards
     "SolanaJobs", "Safary", "Delphi Ventures", "Galaxy Ventures",
     "Jump Crypto", "Polychain", "CoinFund", "Electric Capital", "Dragonfly",
     "Blockchain Association",
+    # Crypto-only job sites
+    "DeFiJobsXYZ", "Remote3", "CryptoJobs.com", "Crypto.jobs", "CryptoJobsHub",
+    "Jobstash", "StablecoinJobs",
 }
 
 JAY_SOLANA_RE = re.compile(
@@ -3630,8 +3635,13 @@ _TITLE_WORD_FIXES = {"sr": "senior", "jr": "junior", "snr": "senior", "eng": "en
 _TITLE_TAIL_DROP = {"remote", "hybrid", "onsite", "worldwide", "global"}
 
 
+_TITLE_PAY_NOTE_RE = re.compile(r"\([^)]*(?:[$£€]|salary|\bpay\b)[^)]*\)")
+
+
 def normalise_title(title: str, company: str = "") -> str:
     t = (title or "").lower().replace("&", " and ")
+    # "Staff Solana Program Engineer ($300 - $500k salary)" -> drop the pay note
+    t = _TITLE_PAY_NOTE_RE.sub(" ", t)
     words = [_TITLE_WORD_FIXES.get(w, w) for w in re.sub(r"[^a-z0-9]+", " ", t).split()]
     comp_words = re.sub(r"[^a-z0-9]+", " ", (company or "").lower()).split()
     # "Infrastructure Engineer, Privy" -> "infrastructure engineer"
@@ -3661,11 +3671,15 @@ def _where(job: dict) -> str:
     return host or job.get("source", "")
 
 
+JAY_SPECIFIC_TITLE_WORDS = 4
+
+
 def dedupe_jay_jobs(jobs: list[dict]) -> list[dict]:
     """Merge copies of the same role (same company + normalised title).
 
-    Copies with no company are merged into a role only when that role's
-    company name shows up in the copy's link or ad text. The kept copy is
+    Copies with no company are merged into a role when that role's company
+    name shows up in the copy's link or ad text, or when the title is
+    specific (4+ words) and only one company has it today. The kept copy is
     the company's own careers page where possible; the others are listed
     under job["also_on"]."""
     groups: dict[tuple[str, str], list[dict]] = {}
@@ -3682,8 +3696,16 @@ def dedupe_jay_jobs(jobs: list[dict]) -> list[dict]:
         desc_flat = re.sub(r"[^a-z0-9]", "", _JAY_DESC_CACHE.get(job.get("url", ""), ("", {}))[0])
         homes = [k for k in groups if k[1] == tkey and len(k[0]) >= 3
                  and (k[0] in url_flat or k[0] in desc_flat)]
+        specific = len(tkey.split()) >= JAY_SPECIFIC_TITLE_WORDS
+        if not homes and specific:
+            # Sites like defi-jobs.xyz give no company and can't be read.
+            # A specific title that only one company has today is that role.
+            homes = [k for k in groups if k[0] and k[1] == tkey]
         if len(homes) == 1:
             groups[homes[0]].append(job)
+        elif specific:
+            # Same specific title posted twice on one site: one role.
+            groups.setdefault(("", tkey + "|" + _where(job)), []).append(job)
         else:
             groups[("", tkey + "|" + normalise_url(job.get("url", "")))] = [job]
     out: list[dict] = []

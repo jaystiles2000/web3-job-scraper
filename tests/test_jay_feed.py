@@ -301,3 +301,49 @@ def test_self_hosted_greenhouse_ad_is_read(web):
     web.add_json("https://boards-api.greenhouse.io/v1/boards/coinbase/jobs/555",
                  {"content": "&lt;p&gt;Build Solana staking in Rust.&lt;/p&gt;"})
     assert len(select([j])) == 1
+
+
+# ---------------------------------------------------------------------------
+# Copies with no company name that can't be read (defi-jobs.xyz in real life)
+# ---------------------------------------------------------------------------
+
+def test_unreadable_no_company_copies_merge_on_specific_title(web):
+    # defi-jobs.xyz pages build in the browser, so the reader gets nothing.
+    w3c = job("Senior Rust Engineer Privacy", "Helius 📍 United States",
+              "https://web3.career/senior-rust-engineer-privacy-helius/156534", "Web3.career")
+    web.jsonld_page(w3c["url"], "Helius builds Solana infrastructure in Rust.", company="Helius")
+    defi1 = job("Senior Rust Engineer, Privacy", "", "https://defi-jobs.xyz/jobs/33474630", "DeFiJobsXYZ")
+    defi2 = job("Senior Rust Engineer, Privacy", "", "https://defi-jobs.xyz/jobs/33473598", "DeFiJobsXYZ")
+    for d in (defi1, defi2):
+        web.add_html(d["url"], "<html><title>Crypto Jobs</title><body>loading</body></html>")
+    out = select([defi1, w3c, defi2])
+    assert len(out) == 1
+    assert out[0]["company"].startswith("Helius")
+    assert out[0]["also_on"] == ["defi-jobs.xyz"]
+
+
+def test_no_company_copy_not_merged_when_two_companies_share_the_title(web):
+    helius = job("Senior Rust Engineer, Data Platform", "Helius", "https://web3.career/a-helius/1", "Web3.career")
+    other = job("Senior Rust Engineer, Data Platform", "Acme Chain", "https://web3.career/a-acme/2", "Web3.career")
+    for j in (helius, other):
+        web.jsonld_page(j["url"], "Solana infrastructure in Rust.", company=j["company"])
+    defi = job("Senior Rust Engineer, Data Platform", "", "https://defi-jobs.xyz/jobs/1", "DeFiJobsXYZ")
+    web.add_html(defi["url"], "<html><body>loading</body></html>")
+    out = select([helius, other, defi])
+    assert len(out) == 3
+
+
+def test_short_title_with_no_company_is_never_merged_by_title(web):
+    acme = job("Rust Engineer", "Acme Chain", "https://web3.career/rust-acme/3", "Web3.career")
+    web.jsonld_page(acme["url"], "Solana programs in Rust.", company="Acme Chain")
+    defi1 = job("Rust Engineer", "", "https://defi-jobs.xyz/jobs/2", "DeFiJobsXYZ")
+    defi2 = job("Rust Engineer", "", "https://defi-jobs.xyz/jobs/3", "DeFiJobsXYZ")
+    for d in (defi1, defi2):
+        web.add_html(d["url"], "<html><body>loading</body></html>")
+    assert len(select([acme, defi1, defi2])) == 3
+
+
+def test_pay_note_ignored_when_comparing_titles():
+    assert (w.normalise_title("Staff Solana Program Engineer ($300 - $500k salary)")
+            == w.normalise_title("Staff Solana Program Engineer"))
+    assert w.normalise_title("Engineer (Rust)") == "engineer rust"
