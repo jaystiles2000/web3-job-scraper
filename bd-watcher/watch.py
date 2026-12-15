@@ -331,7 +331,8 @@ def main() -> int:
         messages[0] = f"{note}\n\n{messages[0]}"
     print(log_line(counts))
     if dry:
-        sheet.test_run().replace_all([{"Date": now.strftime("%Y-%m-%d %H:%M"), "Message": m} for m in messages])
+        # Discovery ran first and cleared the tab, so the alerts go below its summary.
+        sheet.write_test_run(messages, fresh=False)
         print(f"Dry run: {len(messages)} message(s) written to the Sheet's Test run tab, nothing sent")
         return 0
     token, chat = os.environ.get("TELEGRAM_TOKEN", ""), os.environ.get("TELEGRAM_CHAT_ID", "")

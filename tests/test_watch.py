@@ -362,3 +362,14 @@ def test_jays_rule_reads_the_full_ad(net, capsys):
     assert watch.matches_jay("Secret Nova Co", {"title": "Rust Engineer", "url": "https://nova.xyz/1"}) is True
     out = capsys.readouterr()
     assert "Secret Nova Co" not in out.out + out.err and "nova" not in (out.out + out.err).lower()
+
+
+def test_test_run_alerts_go_below_discoverys_summary(monkeypatch):
+    s = _sheet(ROWS[:1])
+    s.write_test_run(["<b>Discovery summary</b>"], fresh=True)
+    monkeypatch.setattr(watch, "run", lambda *a, **k: ({"companies": 1}, ["<b>BD TRIGGER: Nova</b>\nRole: R&amp;D"]))
+    monkeypatch.setattr(watch.st, "build_tagger", lambda env=None: (watch.st.Tagger(), ""))
+    monkeypatch.setattr(sh, "open_sheet", lambda: s)
+    monkeypatch.setenv("BD_WATCHER_DRY_RUN", "1")
+    watch.main()
+    assert [r["Message"] for r in s.test_run().records()] == ["Discovery summary", "BD TRIGGER: Nova\nRole: R&D"]
