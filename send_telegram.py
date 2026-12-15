@@ -78,9 +78,12 @@ class Tagger:
     Foundation, Protocol and so on ignored too). In either pass a company
     on both lists counts as a client."""
 
-    def __init__(self, clients_text: str = "", targets_text: str = ""):
+    def __init__(self, clients_text: str = "", targets_text: str = "", sheet_targets=()):
+        # Names from the Sheet's Targets tab only join the loose pass, where
+        # a client always wins. Only the reviewed PLEXUS_TARGETS lines can
+        # beat a client line with a slightly different name.
         self.clients = parse_client_lines(clients_text)
-        self.targets = parse_target_lines(targets_text)
+        self.targets = parse_target_lines(targets_text) | parse_target_lines("\n".join(sheet_targets))
         self.exact_clients = parse_client_lines(clients_text, exact_company_key)
         self.exact_targets = parse_target_lines(targets_text, exact_company_key)
 
@@ -172,12 +175,29 @@ def prepare(name: str, body: str, tagger: Tagger) -> tuple[str, dict]:
     return body, {}
 
 
+def sheet_target_names() -> list[str]:
+    """Company names from the Sheet's Targets tab, or none if the Sheet
+    isn't set up or can't be reached (PLEXUS_TARGETS still applies)."""
+    try:
+        from sheet import open_sheet
+        sheet = open_sheet()
+        if sheet is None:
+            return []
+        names = sheet.target_names()
+        print(f"Targets tab: {len(names)} names")
+        return names
+    except Exception as e:  # never stop the digest over the Sheet
+        print(f"Sheet not reachable ({type(e).__name__}), using PLEXUS_TARGETS only")
+        return []
+
+
 def main(folder: Path = Path(".")) -> int:
     token = os.environ.get("TELEGRAM_TOKEN", "")
     if not token:
         print("TELEGRAM_TOKEN not set, nothing sent")
         return 0
-    tagger = Tagger(os.environ.get("PLEXUS_CLIENTS", ""), os.environ.get("PLEXUS_TARGETS", ""))
+    tagger = Tagger(os.environ.get("PLEXUS_CLIENTS", ""), os.environ.get("PLEXUS_TARGETS", ""),
+                    sheet_target_names())
     print(f"Tag lists loaded: {len(tagger.clients)} client names, {len(tagger.targets)} target names")
     for name, label, digest_file, chat_env in PROFILES:
         chat_id = os.environ.get(chat_env, "").strip()

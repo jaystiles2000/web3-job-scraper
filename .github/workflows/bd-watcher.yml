@@ -32,7 +32,18 @@ jobs:
           python-version: '3.11'
 
       - name: Install deps
-        run: pip install requests pyyaml
+        run: pip install requests pyyaml gspread google-auth
+
+      - name: Sync target list to the Sheet
+        # Adds companies from PLEXUS_TARGETS (and the old watcher list,
+        # minus clients) to the private Sheet's Targets tab. Counts only
+        # in the log. Skipped until the Google secrets are set.
+        env:
+          GOOGLE_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_SERVICE_ACCOUNT_JSON }}
+          SHEET_ID:                    ${{ secrets.SHEET_ID }}
+          PLEXUS_TARGETS:              ${{ secrets.PLEXUS_TARGETS }}
+          PLEXUS_CLIENTS:              ${{ secrets.PLEXUS_CLIENTS }}
+        run: python bd-watcher/sync_targets.py
 
       - name: Run BD watcher
         working-directory: bd-watcher
