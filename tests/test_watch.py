@@ -128,8 +128,14 @@ def _sheet(rows):
     return s
 
 
-def _board(monkeypatch, boards):
+def _title_rule(company, job):
+    t = job["title"].lower()
+    return True if ("rust" in t or "solana" in t) else (None if "unreadable" in t else False)
+
+
+def _board(monkeypatch, boards, rule=_title_rule):
     """boards: {company: Result or list of (id, title, posted)}"""
+    monkeypatch.setattr(watch, "matches_jay", rule)
     def fake(rw):
         v = boards[rw["Company"]]
         if isinstance(v, r.Result):
@@ -153,10 +159,11 @@ def test_first_read_is_silent_then_new_roles_alert(monkeypatch):
     assert msgs == [] and counts["companies"] == 2 and counts["companies seeded"] == 2   # Quill not watched
     boards["Nova"].append(("2", "Senior Rust Engineer", ""))
     boards["Kite"].append(("6", "Designer", ""))
+    boards["Kite"].append(("7", "Solana Designer", ""))
     counts, msgs = watch.run(s, CONFIG, "2026-12-16", weekend=False, dry=False)
-    assert counts["new roles"] == 2 and counts["instant alerts"] == 1
+    assert counts["new roles"] == 2 and counts["instant alerts"] == 1 and counts["roles checked"] == 3
     assert "BD TRIGGER: Nova" in msgs[0] and "Senior Rust Engineer" in msgs[0]
-    assert "BD DIGEST" in msgs[1] and "Kite: Designer" in msgs[1]
+    assert "BD DIGEST" in msgs[1] and "Kite: Solana Designer" in msgs[1] and "Kite: Designer\n" not in msgs[1]
 
 
 def test_cooldown_and_weekend_send_to_digest(monkeypatch):
@@ -227,12 +234,12 @@ def test_log_has_counts_only_and_messages_are_plain(monkeypatch):
     boards = {"Nova": [("1", "Rust Engineer", "")]}
     _board(monkeypatch, boards)
     watch.run(s, CONFIG, TODAY, weekend=False, dry=False)
-    boards["Nova"].append(("2", "Sales & BD <Lead>", ""))
+    boards["Nova"].append(("2", "Solana Sales & BD <Lead>", ""))
     counts, msgs = watch.run(s, CONFIG, "2026-12-16", weekend=False, dry=False)
     assert "Nova" not in watch.log_line(counts)
     text = re.sub(r"&\w+;", "", "\n".join(msgs))
     assert "—" not in text and ";" not in text
-    assert "Sales &amp; BD &lt;Lead&gt;" in msgs[0]
+    assert "Solana Sales &amp; BD &lt;Lead&gt;" in msgs[0]
 
 
 def test_memory_forgets_old_roles():
@@ -250,3 +257,54 @@ def test_getro_warnings_never_name_the_company(net, capsys):
     assert res.status == r.READ and res.jobs[0]["title"] == "Rust Engineer"
     out = capsys.readouterr()
     assert "Wren Secret Co" not in out.out + out.err
+
+
+
+def test_roles_outside_jays_rule_never_alert(monkeypatch):
+    s = _sheet(ROWS[:1])
+    boards = {"Nova": [("1", "Rust Engineer", "")]}
+    _board(monkeypatch, boards)
+    watch.run(s, CONFIG, TODAY, weekend=False, dry=False)
+    boards["Nova"].append(("2", "Office Manager", ""))
+    counts, msgs = watch.run(s, CONFIG, "2026-12-16", weekend=False, dry=False)
+    assert msgs == [] and counts["roles checked"] == 1
+    counts, _ = watch.run(s, CONFIG, "2026-12-17", weekend=False, dry=False)
+    assert counts.get("roles checked", 0) == 0                 # decided once, remembered
+
+
+def test_unreadable_ads_are_retried_twice_then_dropped(monkeypatch):
+    s = _sheet(ROWS[:1])
+    boards = {"Nova": [("1", "Rust Engineer", "")]}
+    _board(monkeypatch, boards)
+    watch.run(s, CONFIG, TODAY, weekend=False, dry=False)
+    boards["Nova"].append(("2", "Engineer (unreadable)", ""))
+    seen = [watch.run(s, CONFIG, f"2026-12-{d}", weekend=False, dry=False)[0] for d in (16, 17, 18, 19)]
+    assert [c.get("roles to check again", 0) for c in seen] == [1, 1, 0, 0]
+    assert [c.get("roles dropped (ad unreadable)", 0) for c in seen] == [0, 0, 1, 0]
+
+
+def test_alerts_carry_the_client_or_target_tag(monkeypatch):
+    s = _sheet(ROWS[:2])
+    boards = {"Nova": [("1", "Rust Engineer", "")], "Kite": [("5", "Solana Engineer", "")]}
+    _board(monkeypatch, boards)
+    tagger = watch.st.Tagger("Nova\nKite, past", "")
+    watch.run(s, CONFIG, TODAY, weekend=False, dry=False, tagger=tagger)
+    boards["Nova"].append(("2", "Senior Rust Engineer", ""))
+    boards["Kite"].append(("6", "Solana Lead", ""))
+    _, msgs = watch.run(s, CONFIG, "2026-12-16", weekend=False, dry=False, tagger=tagger)
+    nova = next(m for m in msgs if "Nova" in m)
+    kite = next(m for m in msgs if "Kite" in m)
+    assert "CLIENT (check owner before contacting)" in nova
+    assert "PAST CLIENT" in kite
+
+
+def test_jays_rule_reads_the_full_ad(net, capsys):
+    net.ashby_ad("nova", "0b6a7c1e-1111-4a2b-9c3d-aaaaaaaaaaaa", "You will build our Solana indexer.")
+    net.ashby_ad("nova", "0b6a7c1e-2222-4a2b-9c3d-bbbbbbbbbbbb", "Run the London office.")
+    yes = {"title": "Backend Engineer", "url": "https://jobs.ashbyhq.com/nova/0b6a7c1e-1111-4a2b-9c3d-aaaaaaaaaaaa"}
+    no = {"title": "Office Manager", "url": "https://jobs.ashbyhq.com/nova/0b6a7c1e-2222-4a2b-9c3d-bbbbbbbbbbbb"}
+    assert watch.matches_jay("Secret Nova Co", yes) is True
+    assert watch.matches_jay("Secret Nova Co", no) is False
+    assert watch.matches_jay("Secret Nova Co", {"title": "Rust Engineer", "url": "https://nova.xyz/1"}) is True
+    out = capsys.readouterr()
+    assert "Secret Nova Co" not in out.out + out.err and "nova" not in (out.out + out.err).lower()

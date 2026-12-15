@@ -33,10 +33,13 @@ sys.path.insert(0, str(HERE))
 
 import discovery as d  # noqa: E402
 import readers as r  # noqa: E402
+import send_telegram as st  # noqa: E402
+import web3_job_scraper as w  # noqa: E402
 from core import angle_for, classify_lane, load_config, stable_job_id  # noqa: E402
 
 FORGET_AFTER_DAYS = 180      # roles not seen for this long are forgotten
 TEST_RUN_NEW_DAYS = 7        # dry run: roles posted this recently count as new
+UNDECIDED_RETRIES = 2        # an ad that can't be read is tried on this many more runs
 WATCHABLE = {"high", "medium", d.CONFIRMED}
 
 
@@ -55,6 +58,7 @@ class Memory:
         self.seeded: dict[str, str] = {}
         self.alerted: dict[str, str] = {}
         self.pages: dict[str, dict] = {}
+        self.undecided: dict[tuple[str, str], int] = {}     # (company, id) -> tries so far
         for rec in records:
             company, kind = rec.get("Company", ""), rec.get("Kind", "")
             if kind == "job":
@@ -63,6 +67,11 @@ class Memory:
                 self.seeded[company] = rec.get("Value", "")
             elif kind == "alerted":
                 self.alerted[company] = rec.get("Value", "")
+            elif kind == "undecided":
+                try:
+                    self.undecided[(company, rec.get("Key", ""))] = int(rec.get("Value", "") or 0)
+                except ValueError:
+                    pass
             elif kind == "page":
                 try:
                     self.pages[company] = json.loads(rec.get("Value", "") or "{}")
@@ -97,9 +106,24 @@ class Memory:
                 out.append({"Company": company, "Kind": "job", "Key": key, "Value": first, "Updated": last})
         out += [{"Company": c, "Kind": "seeded", "Value": v, "Updated": v} for c, v in sorted(self.seeded.items())]
         out += [{"Company": c, "Kind": "alerted", "Value": v, "Updated": v} for c, v in sorted(self.alerted.items())]
+        out += [{"Company": c, "Kind": "undecided", "Key": k, "Value": str(n), "Updated": today}
+                for (c, k), n in sorted(self.undecided.items())]
         out += [{"Company": c, "Kind": "page", "Key": p.get("url", ""), "Value": json.dumps(p, sort_keys=True),
                  "Updated": p.get("last", "")} for c, p in sorted(self.pages.items())]
         return out
+
+
+def matches_jay(company: str, job: dict) -> bool | None:
+    """Jay's feed rule (CLAUDE.md): the title or full ad mentions Solana,
+    Rust (whole word) or the Anchor framework. A watched company counts as
+    crypto. None means the ad could not be read this time."""
+    item = {"title": job["title"], "company": company, "url": job["url"], "source": w.WATCHER_SOURCE,
+            "location": job.get("location", ""), "posted_at": job.get("posted_at", "")}
+    if job.get("apply_url"):
+        item["apply_url"] = job["apply_url"]
+    with r.quiet():
+        decision, _ = w.jay_evaluate(item)
+    return decision
 
 
 def watchable(row: dict) -> bool:
@@ -112,8 +136,9 @@ def watchable(row: dict) -> bool:
 # Messages for Jay (plain English, no em dashes or semicolons)
 # ---------------------------------------------------------------------------
 
-def format_instant(company: str, job: dict, lane: str, angle: str, prefix: str, extra: int) -> str:
+def format_instant(company: str, tag: str, job: dict, lane: str, angle: str, prefix: str, extra: int) -> str:
     lines = [f"<b>{html.escape(prefix)}: {html.escape(company)}</b>",
+             f"🏷 {html.escape(tag)}",
              f"Role: {html.escape(job['title'])}",
              f"Lane: {lane.replace('_', ' ')}"]
     if job.get("posted_at"):
@@ -125,10 +150,11 @@ def format_instant(company: str, job: dict, lane: str, angle: str, prefix: str, 
     return "\n".join(lines)
 
 
-def format_digest(items: list[tuple[str, dict]], prefix: str, today: str) -> str:
+def format_digest(items: list[tuple[str, dict]], prefix: str, today: str, tagger) -> str:
     lines = [f"<b>{html.escape(prefix)} {today}</b>"]
     for company, job in items:
-        lines.append(f"{html.escape(company)}: {html.escape(job['title'])}\n{html.escape(job['url'])}")
+        lines.append(f"{html.escape(company)}: {html.escape(job['title'])}\n"
+                     f"🏷 {html.escape(tagger.tag_for(company))}\n{html.escape(job['url'])}")
     return "\n\n".join(lines)
 
 
@@ -141,8 +167,9 @@ def format_blocked(names: list[str]) -> str:
 
 # ---------------------------------------------------------------------------
 
-def run(sheet, config: dict, today: str, weekend: bool, dry: bool) -> tuple[dict, list[str]]:
+def run(sheet, config: dict, today: str, weekend: bool, dry: bool, tagger=None) -> tuple[dict, list[str]]:
     """One watcher run. Returns (counts for the log, messages for Jay)."""
+    tagger = tagger or st.Tagger()
     rows = [row for row in sheet.targets().records() if watchable(row)]
     memory = Memory(sheet.memory().records())
     lanes = config.get("lanes") or {}
@@ -183,10 +210,27 @@ def run(sheet, config: dict, today: str, weekend: bool, dry: bool) -> tuple[dict
             first_read = company not in memory.seeded
             counts["companies seeded"] += first_read
             if dry and first_read:
-                new = [j for j in by_id.values()
-                       if j.get("posted_at") and _days_between(j["posted_at"], today) <= TEST_RUN_NEW_DAYS]
+                to_check = [i for i, j in by_id.items()
+                            if j.get("posted_at") and _days_between(j["posted_at"], today) <= TEST_RUN_NEW_DAYS]
             else:
-                new = [by_id[i] for i in memory.new_roles(company, list(by_id), today)]
+                to_check = memory.new_roles(company, list(by_id), today)
+                to_check += [i for (c, i) in memory.undecided if c == company and i in by_id and i not in to_check]
+            new = []
+            for i in to_check:
+                decision = matches_jay(company, by_id[i])
+                counts["roles checked"] += 1
+                if decision is None:
+                    tries = memory.undecided.get((company, i), 0) + 1
+                    if tries > UNDECIDED_RETRIES:
+                        memory.undecided.pop((company, i), None)
+                        counts["roles dropped (ad unreadable)"] += 1
+                    else:
+                        memory.undecided[(company, i)] = tries
+                        counts["roles to check again"] += 1
+                    continue
+                memory.undecided.pop((company, i), None)
+                if decision:
+                    new.append(by_id[i])
             if new:
                 new_by_company[company] = new
 
@@ -208,14 +252,14 @@ def run(sheet, config: dict, today: str, weekend: bool, dry: bool) -> tuple[dict
         if hero is None or cooling or weekend:
             digest += [(company, j) for j in jobs]
             continue
-        messages.append(format_instant(company, hero, hero["_lane"],
+        messages.append(format_instant(company, tagger.tag_for(company), hero, hero["_lane"],
                                        angle_for(hero["_lane"], hero["title"], config.get("angles") or {}),
                                        config.get("prefix_instant", "BD TRIGGER"), len(jobs) - 1))
         counts["instant alerts"] += 1
         memory.alerted[company] = today
         digest += [(company, j) for j in jobs if j is not hero]
     if digest:
-        messages.append(format_digest(digest, config.get("prefix_digest", "BD DIGEST"), today))
+        messages.append(format_digest(digest, config.get("prefix_digest", "BD DIGEST"), today, tagger))
         counts["roles in digest"] += len(digest)
     if blocked:
         messages.append(format_blocked(blocked))
@@ -232,7 +276,8 @@ def run(sheet, config: dict, today: str, weekend: bool, dry: bool) -> tuple[dict
 def log_line(counts: dict) -> str:
     """Counts only: the Actions log is public."""
     order = ["companies", r.READ, r.FAILED, r.BLOCKED, r.GONE, r.NEEDS_CLAUDE, "companies seeded",
-             "roles open", "new roles", "instant alerts", "roles in digest"]
+             "roles open", "roles checked", "roles to check again", "roles dropped (ad unreadable)",
+             "new roles", "instant alerts", "roles in digest"]
     parts = [f"{counts[k]} {k}" for k in order if counts.get(k)]
     if counts.get(r.NEEDS_CLAUDE):
         avg = counts.get("claude page chars", 0) // counts[r.NEEDS_CLAUDE]
@@ -252,7 +297,9 @@ def main() -> int:
     d.TIMEOUT = float(config.get("request_timeout_seconds", d.TIMEOUT))
     dry = os.environ.get("BD_WATCHER_DRY_RUN") == "1"
     now = datetime.now(timezone.utc)
-    counts, messages = run(sheet, config, now.strftime("%Y-%m-%d"), now.weekday() >= 5, dry)
+    tagger = st.Tagger(os.environ.get("PLEXUS_CLIENTS", ""), os.environ.get("PLEXUS_TARGETS", ""),
+                       sheet.target_names())
+    counts, messages = run(sheet, config, now.strftime("%Y-%m-%d"), now.weekday() >= 5, dry, tagger)
     print(log_line(counts))
     if dry:
         sheet.test_run().replace_all([{"Date": now.strftime("%Y-%m-%d %H:%M"), "Message": m} for m in messages])

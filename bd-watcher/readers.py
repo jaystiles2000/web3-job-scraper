@@ -17,7 +17,9 @@ back as blocked.
 """
 from __future__ import annotations
 
+import contextlib
 import hashlib
+import io
 import json
 import re
 import sys
@@ -100,9 +102,16 @@ def _greenhouse(board: str):
         return bad
     if not isinstance(data, dict) or not isinstance(data.get("jobs"), list):
         return Result(FAILED, note="not a job feed")
-    return Result(READ, _clean_list(
-        _job(j.get("title"), j.get("absolute_url"), j.get("first_published") or j.get("updated_at"),
-             (j.get("location") or {}).get("name", ""), j.get("id")) for j in data["jobs"]))
+    jobs = []
+    for j in data["jobs"]:
+        job = _job(j.get("title"), j.get("absolute_url"), j.get("first_published") or j.get("updated_at"),
+                   (j.get("location") or {}).get("name", ""), j.get("id"))
+        if job and j.get("id"):
+            # Companies often host the ad on their own site. This copy lets
+            # the Solana/Rust check read the full ad (as the daily feed does).
+            job["apply_url"] = f"https://job-boards.greenhouse.io/{board}/jobs/{j['id']}"
+        jobs.append(job)
+    return Result(READ, _clean_list(jobs))
 
 
 def _lever(board: str):
@@ -276,10 +285,18 @@ def _jsonld(url: str):
     return Result(READ, _clean_list(jobs))
 
 
+@contextlib.contextmanager
+def quiet():
+    """Swallow anything the scraper's own readers print. They log web
+    addresses on errors, and a careers page address names the company. The
+    Actions log is public, so the watcher logs counts only."""
+    with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+        yield
+
+
 def _getro(url: str):
-    # The scraper's Getro reader prints its label on warnings. The log is
-    # public, so it gets a neutral label, never the company's name.
-    jobs = w._getro("", "a careers page", url)
+    with quiet():
+        jobs = w._getro("", "a careers page", url)
     return Result(READ, _clean_list(_job(j.get("title"), j.get("url"), j.get("posted_at"), j.get("location"))
                                     for j in jobs))
 

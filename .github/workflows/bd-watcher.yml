@@ -67,9 +67,13 @@ jobs:
         run: python bd-watcher/discovery.py
 
       - name: Watch careers pages
-        # Cheapest way first. New roles go to Telegram. Memory is kept in
-        # the Sheet. The log shows counts only.
+        # Cheapest way first. Only new roles that pass Jay's Solana or Rust
+        # rule go to Telegram, each tagged CLIENT, PAST CLIENT or TARGET.
+        # Tags appear in Telegram only. Memory is kept in the Sheet. The log
+        # shows counts only.
         env:
           TELEGRAM_TOKEN:   ${{ secrets.TELEGRAM_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          PLEXUS_TARGETS:   ${{ secrets.PLEXUS_TARGETS }}
+          PLEXUS_CLIENTS:   ${{ secrets.PLEXUS_CLIENTS }}
         run: python bd-watcher/watch.py

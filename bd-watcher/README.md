@@ -89,14 +89,22 @@ Jay gets a Telegram summary listing the companies that need him.
    so the cost can be worked out.
 3. The first time a company is read, its current roles are remembered
    silently. After that, only new roles are sent.
-4. New roles are sorted into lanes (engineering, legal and compliance,
+4. **Jay's rule first.** Every new role goes through the same Solana or
+   Rust check as Jay's job feed, reading the full ad. Roles that don't
+   match are remembered and never sent, so big clients only alert on
+   matching roles. If the ad can't be read, it is tried again on the next
+   two runs, then dropped.
+5. Each alert carries its tag: CLIENT (check owner before contacting), MY
+   CLIENT, PAST CLIENT or TARGET. Tags appear in Telegram only, never in
+   the log.
+6. New roles are sorted into lanes (engineering, legal and compliance,
    BD and sales, ops, other). At most one instant alert per company per
    week, the rest go into a digest. At weekends everything goes into the
    digest.
-5. A page that shows a bot check is marked blocked and never bypassed. A
+7. A page that shows a bot check is marked blocked and never bypassed. A
    page that has gone is looked for again by discovery (or flagged to Jay
    if he confirmed it himself).
-6. If more than a quarter of pages can't be read in one run, Jay gets a
+8. If more than a quarter of pages can't be read in one run, Jay gets a
    warning.
 
 The watcher's memory (roles seen, last alert, page sizes) is kept in the

@@ -3074,7 +3074,12 @@ JAY_CRYPTO_BOARD_SOURCES = {
     # Crypto-only job sites
     "DeFiJobsXYZ", "Remote3", "CryptoJobs.com", "Crypto.jobs", "CryptoJobsHub",
     "Jobstash", "StablecoinJobs",
+    # The BD watcher (bd-watcher/watch.py) only reads companies Jay chose
+    # as crypto targets or clients, so the company itself is crypto. The
+    # role still has to mention Solana, Rust or the Anchor framework.
+    "BD watcher",
 }
+WATCHER_SOURCE = "BD watcher"
 
 JAY_SOLANA_RE = re.compile(
     r"\bsolana\b|\bfiredancer\b|\bsealevel\b|\bpinocchio\b|\bspl[\s-]tokens?\b"
