@@ -23,6 +23,7 @@ account's key file) and SHEET_ID (from the Sheet's web address).
 """
 from __future__ import annotations
 
+import html
 import json
 import os
 import re
@@ -50,6 +51,8 @@ _STATUS_PRIORITY = {STATUS_MINE: 0, STATUS_CURRENT: 1, STATUS_PAST: 2, STATUS_LA
 # Clients the BD watcher watches. Past clients join when they reach Jay's feed.
 WATCHED_STATUSES = {STATUS_CURRENT, STATUS_MINE, STATUS_LAPSED}
 _LINE_RE = re.compile(r"^(.*?),\s*(mine|past|lapsed)\s*$", re.IGNORECASE)
+TEST_RUN_TAB = "Test run"
+TEST_RUN_COLUMNS = ["Date", "Message"]
 
 # Where a row came from (the Source column). Client rows are watched like
 # targets but never count as targets when the daily feed adds its tags.
@@ -62,6 +65,8 @@ CLIENT_SOURCES = {SOURCE_CLIENTS, SOURCE_OLD_WATCHER_CLIENTS, SOURCE_FEED_PAST_C
 # Columns only Jay writes. The watcher never changes them.
 JAY_ONLY_COLUMNS = {"Company", "Jay's notes"}
 CONFIRMED = "confirmed by Jay"
+# On a row Jay has confirmed, the watcher only fills in how to read it.
+CONFIRMED_ROW_COLUMNS = {"Platform", "How read", "Status", "Last checked"}
 
 ABOUT_TEXT = [
     ["How this Sheet works"],
@@ -82,12 +87,13 @@ ABOUT_TEXT = [
     ["The watcher finds its website and careers page by itself on its next run, and fills in the other columns."],
     ["Confidence: high or medium rows are watched. Uncertain rows are not watched until you check them."],
     ["To fix a row: correct the Careers URL (and Website if needed), then set Confidence to 'confirmed by Jay'."],
-    ["The watcher never changes a row marked 'confirmed by Jay', apart from Last checked."],
+    ["On a row marked 'confirmed by Jay' the watcher never changes Website, Careers URL or Confidence."],
     ["To stop watching a company, set its Status here to 'off'. Deleting a current client's row doesn't stick, because current clients are always added back."],
     ["Status 'no careers page' is rechecked monthly. Status 'blocked' means a bot check, which is never bypassed."],
     ["Jay's notes is yours. The watcher never writes in it."],
     [""],
     ["Watcher memory: the watcher's own notes (jobs already seen, cooldowns). Please don't edit it."],
+    ["Test run: what the last test run would have sent you on Telegram. Safe to ignore or clear."],
 ]
 
 
@@ -237,6 +243,21 @@ class Sheet:
     def memory(self) -> Tab:
         return Tab(self._worksheet(MEMORY_TAB, len(MEMORY_COLUMNS)), MEMORY_COLUMNS)
 
+    def test_run(self) -> Tab:
+        return Tab(self._worksheet(TEST_RUN_TAB, len(TEST_RUN_COLUMNS)), TEST_RUN_COLUMNS)
+
+    def write_test_run(self, messages: list[str], fresh: bool) -> None:
+        """What a test run would have sent Jay, as plain text (Telegram's
+        formatting removed). Kept here, not in the public log. fresh=True
+        clears what the last test run left."""
+        now = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M")
+        rows = [{"Date": now, "Message": html.unescape(re.sub(r"<[^>]+>", "", m))} for m in messages]
+        tab = self.test_run()
+        if fresh:
+            tab.replace_all(rows)
+        else:
+            tab.append(rows)
+
     def target_names(self) -> list[str]:
         """Rows that are targets (not clients), for the daily feed's TARGET tag."""
         return [r["Company"].strip() for r in self.targets().records()
@@ -245,7 +266,7 @@ class Sheet:
     def update_target(self, company: str, changes: dict) -> bool:
         """Write the watcher's findings for one company. Re-reads the tab
         first, so a row Jay moved or sorted is still found by name. Never
-        touches Jay's columns, and only Last checked on confirmed rows."""
+        touches Jay's columns, and on confirmed rows only how to read it."""
         tab = self.targets()
         key = normalise_company(company)
         for rec in tab.records():
@@ -253,7 +274,7 @@ class Sheet:
                 continue
             allowed = {k: v for k, v in changes.items() if k not in JAY_ONLY_COLUMNS}
             if rec.get("Confidence", "").strip().lower() == CONFIRMED.lower():
-                allowed = {k: v for k, v in allowed.items() if k == "Last checked"}
+                allowed = {k: v for k, v in allowed.items() if k in CONFIRMED_ROW_COLUMNS}
             changed = {k: v for k, v in allowed.items() if str(rec.get(k, "")) != str(v)}
             tab.update_cells(rec["_row"], changed)
             return True

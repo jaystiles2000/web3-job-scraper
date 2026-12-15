@@ -120,7 +120,7 @@ def test_update_target_finds_row_by_name_and_respects_jay():
     rows = {r["Company"]: r for r in s.targets().records()}
     assert rows["Nova"]["Careers URL"] == "https://nova.example/jobs" and rows["Nova"]["Status"] == "watching"
     assert rows["Nova"]["Jay's notes"] == "met CEO"
-    assert rows["Kite"]["Careers URL"] == "https://kite.example/careers"
+    assert rows["Kite"]["Careers URL"] == "https://kite.example/careers"  # confirmed: kept
     assert rows["Kite"]["Last checked"] == "2026-12-15"
     assert not s.update_target("Unknown Co", {"Status": "x"})
 
