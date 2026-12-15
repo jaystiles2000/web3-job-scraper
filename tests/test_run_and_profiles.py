@@ -1,5 +1,6 @@
 """End-to-end runs in a temp folder, Hugo/jay_personal safety, backlog, Getro paging."""
 import json
+from datetime import datetime, timedelta
 
 import pytest
 import requests
@@ -129,14 +130,14 @@ def test_dry_run_saves_nothing(web, tmp_path, monkeypatch):
 def test_digest_lines_for_new_flags(web, tmp_path, monkeypatch):
     _mark_upgraded(tmp_path)
     jobs = _rust_jobs(1)
-    jobs[0]["posted_at"] = "2026-01-10"
+    jobs[0]["posted_at"] = (datetime.now() - timedelta(days=70)).strftime("%Y-%m-%d")
     jobs.append({"title": "Rust Engineer 0", "company": "Helius", "url": "https://web3.career/rust-engineer-0-helius/9",
                  "source": "Web3.career", "location": ""})
     _serve_rust(web, jobs[:1])
     _run(tmp_path, monkeypatch, jobs)
     digest = (tmp_path / "jobs_digest.txt").read_text()
     assert digest.count("Rust Engineer 0") == 1
-    assert "⏳ Struggling to hire: open since Jan 2026" in digest
+    assert "⏳ Struggling to hire: open since " in digest and "(2 months)" in digest
     assert "🔁 Also on: web3.career" in digest
     assert "🏷" not in digest and "CLIENT" not in digest and "TARGET" not in digest
 
@@ -237,3 +238,18 @@ def test_backlog_mode_continues_until_everything_read(web, tmp_path, monkeypatch
     w.JAY_FETCH_STATS["over_budget"] = 0
     _run(tmp_path, monkeypatch, jobs)
     assert (tmp_path / "feed_state.json").exists()
+
+
+def test_old_roles_hidden_for_jay_but_still_reach_hugo(web, tmp_path, monkeypatch):
+    _mark_upgraded(tmp_path)
+    jobs = _rust_jobs(2)
+    jobs[0]["posted_at"] = "2024-01-10"
+    jobs[1]["posted_at"] = (datetime.now() - timedelta(days=5)).strftime("%Y-%m-%d")
+    _serve_rust(web, jobs)
+    _run(tmp_path, monkeypatch, jobs)
+    jay = (tmp_path / "jobs_digest.txt").read_text()
+    hugo = (tmp_path / "jobs_digest_hugo.txt").read_text()
+    assert "Rust Engineer 0" not in jay and "Rust Engineer 1" in jay
+    assert "Rust Engineer 0" in hugo and "Rust Engineer 1" in hugo
+    seen = json.loads((tmp_path / "seen_jobs.json").read_text())
+    assert w.make_seen_id("Rust Engineer 0", "Helius", "") in seen

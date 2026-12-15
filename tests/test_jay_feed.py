@@ -237,11 +237,80 @@ def test_unreadable_ad_is_retried_next_run(web):
     assert checked == {}
 
 
-def test_struggling_to_hire_old_posting(web):
+def test_struggling_to_hire_two_to_three_months(web):
+    j = job("Senior Rust Engineer", "Helius", f"https://jobs.ashbyhq.com/helius/{HELIUS_PRIVACY}", "Direct",
+            posted_at="2026-10-01")
+    out = select([j])
+    assert out[0]["_struggling"] == "open since Oct 2026 (2 months)"
+
+
+def test_recent_role_has_no_struggling_flag(web):
+    j = job("Senior Rust Engineer", "Helius", f"https://jobs.ashbyhq.com/helius/{HELIUS_PRIVACY}", "Direct",
+            posted_at="2026-11-20")
+    assert select([j])[0]["_struggling"] == ""
+
+
+# ---------------------------------------------------------------------------
+# Roles posted over 3 months ago never show
+# ---------------------------------------------------------------------------
+
+def test_role_older_than_three_months_hidden_and_remembered(web):
     j = job("Senior Rust Engineer", "Helius", f"https://jobs.ashbyhq.com/helius/{HELIUS_PRIVACY}", "Direct",
             posted_at="2026-04-01")
-    out = select([j])
-    assert out[0]["_struggling"].startswith("open since Apr 2026")
+    seen, history = {}, {}
+    assert select([j], seen=seen, history=history) == []
+    assert seen == {j["_jid"]: TODAY}
+    assert history[j["_jid"]]["ats"] == f"ashby:helius:{HELIUS_PRIVACY}"
+    # Next day: not looked at again.
+    web.requested.clear()
+    assert select([j], seen=seen, history=history, today="2026-12-15") == []
+
+
+def test_exactly_three_months_still_shows(web):
+    j = job("Senior Rust Engineer", "Helius", f"https://jobs.ashbyhq.com/helius/{HELIUS_PRIVACY}", "Direct",
+            posted_at="2026-09-15")
+    assert len(select([j])) == 1
+
+
+def test_role_with_no_posting_date_is_shown(web):
+    j = job("Solana Developer", "Acme Chain", "https://web3.career/solana-developer-acme/5", "Web3.career")
+    web.jsonld_page(j["url"], "Solana programs in Rust.", company="Acme Chain")
+    seen = {}
+    out = select([j], seen=seen)
+    assert len(out) == 1 and out[0]["_struggling"] == ""
+
+
+def test_old_copy_makes_the_merged_role_old(web):
+    """A role still listed on a VC board since 2024 is old even if another
+    site copied it last week."""
+    fresh = job("Senior Rust Engineer", "Helius", "https://web3.career/senior-rust-engineer-helius/7", "Web3.career",
+                posted_at="2026-12-01")
+    stale = job("Senior Rust Engineer", "Helius", "https://jobs.solana.com/companies/helius/jobs/42-senior-rust-engineer",
+                "SolanaJobs", posted_at="2024-12-01")
+    web.jsonld_page(fresh["url"], "Rust at a Solana RPC company.", company="Helius")
+    web.getro_job_page(stale["url"], "Rust at a Solana RPC company.", "Helius")
+    assert select([fresh, stale]) == []
+
+
+def test_repost_of_old_role_sent_once_then_not_again(web):
+    old_id = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
+    j = job("Senior Rust Engineer", "Helius", f"https://jobs.ashbyhq.com/helius/{HELIUS_PRIVACY}", "Direct",
+            posted_at="2026-04-01")
+    seen = {j["_jid"]: "2026-05-01"}
+    history = {j["_jid"]: {"first_seen": "2026-05-01", "ats": f"ashby:helius:{old_id}"}}
+    out = select([j], seen=seen, history=history)
+    assert len(out) == 1
+    assert out[0]["_struggling"] == "reposted, first posted Apr 2026"
+    assert select([j], seen=seen, history=history, today="2026-12-15") == []
+
+
+def test_dry_run_report_says_why_old_roles_drop(web, tmp_path):
+    j = job("Senior Rust Engineer", "Helius", f"https://jobs.ashbyhq.com/helius/{HELIUS_PRIVACY}", "Direct",
+            posted_at="2026-04-01")
+    w._write_dry_run_report([j], tmp_path, TODAY)
+    report = (tmp_path / "jay_report.txt").read_text()
+    assert "KEPT after merging duplicates: 0" in report
+    assert "DROP  | posted 2026-04-01, older than 3 months | Senior Rust Engineer" in report
 
 
 def test_struggling_to_hire_repost(web):
@@ -251,6 +320,7 @@ def test_struggling_to_hire_repost(web):
     history = {j["_jid"]: {"first_seen": "2026-10-01", "ats": f"ashby:helius:{old_id}"}}
     out = select([j], seen=seen, history=history)
     assert len(out) == 1 and out[0]["_struggling"] == "reposted"
+    assert select([j], seen=seen, history=history, today="2026-12-15") == []
     assert history[j["_jid"]]["ats"] == f"ashby:helius:{HELIUS_PRIVACY}"
     # Same ad again tomorrow: not resent.
     assert select([j], seen=seen, history=history, today="2026-12-15") == []
