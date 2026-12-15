@@ -23,8 +23,17 @@ The Sheet has an **About** tab explaining every column. In short:
   by typing its name in a new row. The next run finds its website and
   careers page by itself.
 - **Confidence**: high or medium rows are watched. Uncertain rows are
-  flagged to Jay and not watched until he checks them. To fix a row,
-  correct the Careers URL and set Confidence to "confirmed by Jay".
+  flagged to Jay ("needs Jay") and not watched until he checks them.
+- **Jay's hand checks** are picked up on the next run:
+  - "no careers page" or "website not found": paste the careers page into
+    Careers URL. It is marked "confirmed by Jay" and watched. For "website
+    not found", adding the Website instead makes the next run look for
+    the careers page.
+  - "needs Jay": if the Careers URL is right, set Confidence to
+    "confirmed by Jay". If it's wrong, paste the right one first.
+  - Any other change to a row: clear its Status cell too, so the next run
+    checks it again.
+  - A careers page Jay put in is never replaced, only read.
 - **Status "off"** stops watching a company without deleting it.
 
 ## What lives in this folder
@@ -48,7 +57,10 @@ The Sheet has an **About** tab explaining every column. In short:
 3. **Checking**: a board is only trusted if the company's own website links
    to it, the board's own website matches the company's, or its ads name the
    company and talk about crypto. Anything else is marked "needs Jay".
-4. **No careers page** or **website not found**: rechecked monthly.
+4. **No careers page** or **website not found**: rechecked monthly, or on
+   the next run once Jay adds a careers page or website. Each Telegram
+   summary names the companies with no careers page, so Jay can check by
+   hand.
 5. **Bot checks and CAPTCHAs** are never bypassed. The row is marked
    blocked, with another route to try.
 

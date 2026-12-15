@@ -548,14 +548,30 @@ def _days_since(day: str, today: str) -> int:
         return 10 ** 6
 
 
+def _jays_page(row: dict) -> bool:
+    """A careers page Jay put in himself: he confirmed the row, or he pasted
+    a Careers URL into a row the finder left without one (or whose Status
+    he cleared). The finder never replaces it, only works out how to read it."""
+    status = (row.get("Status") or "").strip().lower()
+    url = (row.get("Careers URL") or "").strip()
+    confirmed = (row.get("Confidence") or "").strip().lower() == CONFIRMED
+    return bool(url) and (confirmed or status in ("", NO_PAGE, NO_SITE))
+
+
 def due(row: dict, today: str) -> bool:
+    """Whether this run should look at the row. Jay's edits are picked up
+    on the next run, not a month later."""
     status = (row.get("Status") or "").strip().lower()
     if status == OFF:
         return False
     if (row.get("Confidence") or "").strip().lower() == CONFIRMED:
-        return bool(row.get("Careers URL", "").strip()) and not row.get("Platform", "").strip()
-    if not status:
+        # Due until it is being read. Jay clears Status to have it checked again.
+        return bool(row.get("Careers URL", "").strip()) and (
+            not row.get("Platform", "").strip() or status not in (WATCHING, BLOCKED))
+    if not status or _jays_page(row):
         return True
+    if status == NO_SITE and (row.get("Website") or "").strip():
+        return True                     # Jay added the website
     if status == WATCHING:
         return False
     return _days_since(row.get("Last checked", ""), today) >= RECHECK_DAYS
@@ -583,6 +599,9 @@ def run(sheet, today: str | None = None, per_run: int = PER_RUN) -> tuple[dict, 
         try:
             if (row.get("Confidence") or "").strip().lower() == CONFIRMED:
                 changes = {**confirmed_row(row), "Last checked": today}
+            elif _jays_page(row):
+                changes = {**confirmed_row(row), "Confidence": "confirmed by Jay",
+                           "Evidence": "careers page added by Jay", "Last checked": today}
             else:
                 changes = discover(company, row.get("Website", "").strip()).as_row(today)
         except Exception as e:  # one bad site never stops the run
@@ -602,7 +621,9 @@ def summary(counts: dict, named: dict, sheet_id: str) -> str:
     lines.append(", ".join(f"{n} {s}" for s, n in counts.items() if n))
     for status, label in ((NEEDS_JAY, "Need you (uncertain, please check in the Sheet)"),
                           (BLOCKED, "Blocked by a bot check (never bypassed, check by hand)"),
-                          (NO_SITE, "Website not found (add it in the Sheet's Website column)")):
+                          (NO_PAGE, "No careers page found (paste one into Careers URL if you find it)"),
+                          (NO_SITE, "Website not found (add it in the Website column, or paste the "
+                                    "careers page into Careers URL)")):
         if named.get(status):
             lines += ["", f"<b>{label}:</b>", ", ".join(html.escape(n) for n in sorted(named[status]))]
     if sheet_id:

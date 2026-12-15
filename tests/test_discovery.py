@@ -154,7 +154,53 @@ def test_due_rules():
     assert d.due({"Status": "no careers page", "Last checked": "2026-11-10"}, t)
     assert d.due({"Status": "blocked", "Last checked": ""}, t)
     assert d.due({"Confidence": "Confirmed by Jay", "Careers URL": "https://x"}, t)
-    assert not d.due({"Confidence": "Confirmed by Jay", "Careers URL": "https://x", "Platform": "Lever"}, t)
+    assert not d.due({"Confidence": "Confirmed by Jay", "Careers URL": "https://x", "Platform": "Lever",
+                      "Status": "watching"}, t)
+    # Jay's edits count on the next run, not a month later.
+    recent = {"Last checked": "2026-12-14"}
+    assert d.due({**recent, "Status": "needs Jay", "Confidence": "confirmed by Jay",
+                  "Careers URL": "https://x", "Platform": "Lever"}, t)            # he confirmed it
+    assert d.due({**recent, "Status": "no careers page", "Careers URL": "https://x"}, t)   # he pasted a page
+    assert d.due({**recent, "Status": "website not found", "Website": "https://nova.xyz"}, t)  # he added the site
+    assert d.due({**recent, "Status": "", "Confidence": "confirmed by Jay", "Careers URL": "https://x",
+                  "Platform": "Lever"}, t)                                         # he cleared Status
+    assert not d.due({**recent, "Status": "no careers page", "Website": "https://nova.xyz"}, t)
+
+
+def test_jays_hand_checks_are_picked_up_and_never_overwritten(net):
+    book = FakeSpreadsheet()
+    s = sh.Sheet(book)
+    sh.merge_targets(s, [("target list", ["Wren", "Moss", "Fern"])])
+    ws = book.tabs["Targets"]
+    header = ws.cells[0]
+    def set_row(name, **cols):
+        row = next(r for r in ws.cells if r[0] == name)
+        for k, v in cols.items():
+            row[header.index(k.replace("_", " "))] = v
+    # As the finder left them yesterday.
+    set_row("Wren", Status="no careers page", Website="https://wren.xyz", Last_checked="2026-12-14")
+    set_row("Moss", Status="needs Jay", Careers_URL="https://jobs.lever.co/moss", Platform="Lever",
+            Confidence="uncertain", Last_checked="2026-12-14")
+    set_row("Fern", Status="website not found", Last_checked="2026-12-14")
+    # Jay's checks: a page for Wren, Moss confirmed, a website for Fern.
+    set_row("Wren", Careers_URL="https://jobs.lever.co/wren")
+    set_row("Moss", Confidence="confirmed by Jay")
+    set_row("Fern", Website="https://fern.xyz")
+    home(net, "https://fern.xyz", [("https://jobs.lever.co/fern", "Careers")])
+    counts, named = d.run(s, "2026-12-15", per_run=10)
+    rows = {r["Company"]: r for r in s.targets().records()}
+    assert rows["Wren"]["Careers URL"] == "https://jobs.lever.co/wren"
+    assert (rows["Wren"]["Status"], rows["Wren"]["Confidence"]) == (d.WATCHING, "confirmed by Jay")
+    assert (rows["Moss"]["Status"], rows["Moss"]["Careers URL"]) == (d.WATCHING, "https://jobs.lever.co/moss")
+    assert (rows["Fern"]["Status"], rows["Fern"]["Careers URL"]) == (d.WATCHING, "https://jobs.lever.co/fern")
+    assert counts[d.WATCHING] == 3
+    # A month later, the rechecks leave Jay's pages alone.
+    assert d.run(s, "2027-02-01")[0] == {"left for next run": 0}
+
+
+def test_summary_names_companies_with_no_careers_page():
+    text = d.summary({d.NO_PAGE: 2}, {d.NO_PAGE: ["Wren", "Pine & Co"]}, "")
+    assert "No careers page found" in text and "Pine &amp; Co, Wren" in text
 
 
 def test_run_updates_sheet_and_respects_jay(net):
