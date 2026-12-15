@@ -14,9 +14,12 @@ Tabs (created on first use, columns found by their header, so Jay can
 reorder or add columns):
   About           plain-English notes on how the Sheet works (rewritten
                   when this text changes)
-  Clients         one row per client, with its Status
+  Clients         one row per client, with its Status and Sector
   Targets         one row per company to watch (targets and clients)
   Watcher memory  the watcher's notes to itself (don't edit)
+  Test run        what the last test run would have sent
+  Sectors         Jay's one-off import of Company_Sectors.csv. Used once
+                  to fill the Sector columns, then renamed "Sectors (used)"
 
 Needs two GitHub secrets: GOOGLE_SERVICE_ACCOUNT_JSON (the service
 account's key file) and SHEET_ID (from the Sheet's web address).
@@ -37,20 +40,29 @@ CLIENTS_TAB = "Clients"
 MEMORY_TAB = "Watcher memory"
 
 TARGET_COLUMNS = ["Company", "Source", "Website", "Careers URL", "Platform", "How read",
-                  "Confidence", "Evidence", "Status", "Last checked", "Jay's notes"]
+                  "Confidence", "Evidence", "Status", "Last checked", "Jay's notes", "Sector"]
 MEMORY_COLUMNS = ["Company", "Kind", "Key", "Value", "Updated"]
-CLIENT_COLUMNS = ["Company", "Status", "Notes"]
+CLIENT_COLUMNS = ["Company", "Status", "Notes", "Sector"]
 
 # Client Status values, the same words as the suffixes in PLEXUS_CLIENTS.
 # A blank or unrecognised Status counts as current, the cautious choice
 # (the CLIENT tag says "check owner before contacting").
 STATUS_CURRENT, STATUS_MINE, STATUS_PAST, STATUS_LAPSED = "current", "mine", "past", "lapsed"
-CLIENT_STATUSES = [STATUS_CURRENT, STATUS_MINE, STATUS_PAST, STATUS_LAPSED]
+# Jay, 15 Dec 2026: a client that has shut down. Tagged PAST CLIENT, never
+# watched, never added back to the watch list, never used as a name-drop.
+STATUS_CLOSED = "closed"
+CLIENT_STATUSES = [STATUS_CURRENT, STATUS_MINE, STATUS_PAST, STATUS_LAPSED, STATUS_CLOSED]
 # When one company has several lines in the backup list, the most specific wins.
-_STATUS_PRIORITY = {STATUS_MINE: 0, STATUS_CURRENT: 1, STATUS_PAST: 2, STATUS_LAPSED: 3}
+_STATUS_PRIORITY = {STATUS_MINE: 0, STATUS_CURRENT: 1, STATUS_PAST: 2, STATUS_LAPSED: 3, STATUS_CLOSED: 4}
 # Clients the BD watcher watches. Past clients join when they reach Jay's feed.
 WATCHED_STATUSES = {STATUS_CURRENT, STATUS_MINE, STATUS_LAPSED}
-_LINE_RE = re.compile(r"^(.*?),\s*(mine|past|lapsed)\s*$", re.IGNORECASE)
+_LINE_RE = re.compile(r"^(.*?),\s*(mine|past|lapsed|closed)\s*$", re.IGNORECASE)
+OFF = "off"   # a Targets Status the watcher never watches (the same word as discovery's)
+
+# Jay's one-off sector import: a tab with Company and Sector columns, made
+# with File, Import in Google Sheets. Used once, then renamed.
+SECTOR_IMPORT_TABS = {"sectors", "company_sectors", "company sectors"}
+SECTOR_USED_TAB = "Sectors (used)"
 TEST_RUN_TAB = "Test run"
 TEST_RUN_COLUMNS = ["Date", "Message"]
 
@@ -63,7 +75,7 @@ SOURCE_FEED_PAST_CLIENT = "past client in your feed"
 CLIENT_SOURCES = {SOURCE_CLIENTS, SOURCE_OLD_WATCHER_CLIENTS, SOURCE_FEED_PAST_CLIENT}
 
 # Columns only Jay writes. The watcher never changes them.
-JAY_ONLY_COLUMNS = {"Company", "Jay's notes"}
+JAY_ONLY_COLUMNS = {"Company", "Jay's notes", "Sector"}
 CONFIRMED = "confirmed by Jay"
 # On a row Jay has confirmed, the watcher only fills in how to read it.
 CONFIRMED_ROW_COLUMNS = {"Platform", "How read", "Status", "Last checked"}
@@ -79,6 +91,7 @@ ABOUT_TEXT = [
     ["mine: your own current client. Tagged MY CLIENT and watched."],
     ["past: worked with before. Tagged PAST CLIENT. Watched once one of its roles reaches your feed."],
     ["lapsed: treated as a normal target. Tagged TARGET and watched."],
+    ["closed: the company has shut down. Tagged PAST CLIENT, never watched (its Targets row is set to 'off' on the next run), never added back to the watch list, and never used as a name-drop."],
     ["A blank or unrecognised Status counts as current, the cautious choice. Add a new client by typing its name and Status in a new row."],
     [""],
     ["Targets: one row per company the BD watcher looks after, targets and clients. Source says where it came from."],
@@ -94,6 +107,9 @@ ABOUT_TEXT = [
     ["To stop watching a company, set its Status here to 'off'. Deleting a current client's row doesn't stick, because current clients are always added back."],
     ["Status 'no careers page' is rechecked monthly. Status 'blocked' means a bot check, which is never bypassed."],
     ["Jay's notes is yours. The watcher never writes in it."],
+    [""],
+    ["Sector (Clients and Targets tabs) is yours too. It was filled once from your Company_Sectors file where the name matched exactly. Blank means no match. Fill or change it by hand. The watcher never writes in it again."],
+    ["Sectors (used): the file that filled it. Safe to delete."],
     [""],
     ["Watcher memory: the watcher's own notes (jobs already seen, cooldowns). Please don't edit it."],
     ["Test run: what the last test run would have sent you on Telegram. Safe to ignore or clear."],
@@ -119,6 +135,7 @@ class Tab:
         missing = [c for c in self.columns if c not in header]
         if missing or not values:
             header = header + missing
+            _ensure_cols(self.ws, len(header))
             self.ws.update(range_name="A1", values=[header], value_input_option="RAW")
         self._header = header
         return header
@@ -156,6 +173,13 @@ class Tab:
             if col in header:
                 self.ws.update(range_name=_a1(row, header.index(col) + 1), values=[[str(value)]],
                                value_input_option="RAW")
+
+
+def _ensure_cols(ws, needed: int) -> None:
+    """Google refuses a write past the tab's last column, so add columns first."""
+    have = getattr(ws, "col_count", None)
+    if have is not None and have < needed:
+        ws.add_cols(needed - have)
 
 
 def _a1(row: int, col: int) -> str:
@@ -205,6 +229,39 @@ class Sheet:
         return [name if status == STATUS_CURRENT else f"{name}, {status}"
                 for name, status in self.client_rows()]
 
+    def closed_check(self):
+        """A function telling whether a company name is a closed client.
+        Exact name first, so "Nova" isn't caught by a closed "Nova Labs"
+        when "Nova" has its own Clients row. Then the loose name, closed
+        only if every client row with that loose name is closed."""
+        exact: dict[str, str] = {}
+        loose: dict[str, set[str]] = {}
+        for name, status in self.client_rows():
+            ek, lk = exact_company_key(name), normalise_company(name)
+            if ek and (ek not in exact or _STATUS_PRIORITY[status] < _STATUS_PRIORITY[exact[ek]]):
+                exact[ek] = status
+            if lk:
+                loose.setdefault(lk, set()).add(status)
+
+        def is_closed(company: str) -> bool:
+            ek = exact_company_key(company)
+            if ek in exact:
+                return exact[ek] == STATUS_CLOSED
+            return loose.get(normalise_company(company)) == {STATUS_CLOSED}
+        return is_closed
+
+    def switch_off_closed(self) -> int:
+        """Set Status 'off' on every Targets row whose company is a closed
+        client, so it is never watched. Returns how many rows changed."""
+        is_closed = self.closed_check()
+        tab = self.targets()
+        changed = 0
+        for rec in tab.records():
+            if is_closed(rec.get("Company", "")) and rec.get("Status", "").strip().lower() != OFF:
+                tab.update_cells(rec["_row"], {"Status": OFF})
+                changed += 1
+        return changed
+
     def seed_clients(self, backup_text: str) -> int:
         """Fill an empty Clients tab from the PLEXUS_CLIENTS backup, once.
         After that the tab is Jay's and this never writes to it again.
@@ -223,14 +280,17 @@ class Sheet:
             if key not in best or _STATUS_PRIORITY[status] < _STATUS_PRIORITY[best[key][1]]:
                 best[key] = (best.get(key, (name, ""))[0], status)
         sheet_tab.append([{"Company": n, "Status": st} for n, st in best.values()])
-        self._status_dropdown(sheet_tab)
+        self.status_dropdown()
         return len(best)
 
-    def _status_dropdown(self, tab: Tab) -> None:
-        """A dropdown on the Status column, so a typo can't slip in. Best
-        effort: the Sheet works the same without it."""
+    def status_dropdown(self) -> None:
+        """A dropdown on the Clients tab's Status column, so a typo can't
+        slip in. Set on every run, so a new Status (like closed) appears.
+        Best effort: the Sheet works the same without it."""
         try:
-            col = CLIENT_COLUMNS.index("Status")
+            tab = self.clients()
+            tab.records()
+            col = tab._header.index("Status")
             self.book.batch_update({"requests": [{"setDataValidation": {
                 "range": {"sheetId": tab.ws.id, "startRowIndex": 1,
                           "startColumnIndex": col, "endColumnIndex": col + 1},
@@ -284,6 +344,64 @@ class Sheet:
         return False
 
 
+    def fill_sectors(self) -> dict | None:
+        """Jay, 15 Dec 2026: fill the Sector column on the Clients and Targets
+        tabs once, from his imported Company_Sectors tab. Exact names only
+        (capitals, spaces, punctuation and Inc or Ltd ignored). No match
+        stays blank for Jay to fill. A cell that already has a Sector is
+        never changed. Afterwards the import tab is renamed, so this runs
+        once. Returns counts, or None when there is no import tab."""
+        source = next((ws for ws in self.book.worksheets()
+                       if ws.title.strip().lower() in SECTOR_IMPORT_TABS), None)
+        if source is None:
+            return None
+        values = source.get_all_values()
+        head = [h.strip().lower() for h in (values[0] if values else [])]
+        if "company" not in head or "sector" not in head:
+            return {"import tab has no Company and Sector columns": 1}
+        ci, si = head.index("company"), head.index("sector")
+        sectors: dict[str, str] = {}
+        for row in values[1:]:
+            name = row[ci].strip() if ci < len(row) else ""
+            sector = row[si].strip() if si < len(row) else ""
+            if exact_company_key(name) and sector:
+                sectors.setdefault(exact_company_key(name), sector)
+        counts = {}
+        for label, tab in (("Clients", self.clients()), ("Targets", self.targets())):
+            filled, blank = _fill_column(tab, "Sector", sectors)
+            counts[f"{label} tab sectors filled"] = filled
+            counts[f"{label} tab left blank"] = blank
+        try:
+            source.update_title(SECTOR_USED_TAB)
+        except Exception:  # noqa: BLE001  (a tab with that name already exists)
+            source.update_title(f"{SECTOR_USED_TAB} {datetime.now(timezone.utc):%Y-%m-%d %H%M}")
+        return counts
+
+
+def _fill_column(tab: Tab, column: str, by_key: dict[str, str]) -> tuple[int, int]:
+    """Fill the blank cells of one column from by_key (exact company key to
+    value), in one request that touches only those cells. Returns (filled,
+    left blank)."""
+    tab.records()                     # makes sure the column exists
+    values = tab.ws.get_all_values()
+    header = tab._header
+    name_i, col_i = header.index("Company"), header.index(column)
+    writes, blank = [], 0
+    for i, row in enumerate(values[1:], start=2):
+        name = row[name_i].strip() if name_i < len(row) else ""
+        have = row[col_i].strip() if col_i < len(row) else ""
+        if not name or have:
+            continue
+        value = by_key.get(exact_company_key(name), "")
+        if value:
+            writes.append({"range": _a1(i, col_i + 1), "values": [[value]]})
+        else:
+            blank += 1
+    if writes:
+        tab.ws.batch_update(writes, raw=True)
+    return len(writes), blank
+
+
 def open_sheet(env=os.environ) -> Sheet | None:
     """The Sheet, or None if the two secrets aren't set. Raises if they are
     set but the Sheet can't be opened (wrong key, not shared, and so on)."""
@@ -298,13 +416,14 @@ def open_sheet(env=os.environ) -> Sheet | None:
 def merge_targets(sheet: Sheet, sources: list[tuple[str, list[str]]]) -> dict:
     """Add every company not already on the Targets tab. sources is a list
     of (source label, names), added in that order. A company already there
-    (under the same or a very similar name) is skipped, and existing rows
-    are never changed. Returns counts only."""
+    (under the same or a very similar name) is skipped, and so is a closed
+    client. Existing rows are never changed here. Returns counts only."""
     sheet.about()
     tab = sheet.targets()
     have = {normalise_company(r.get("Company", "")) for r in tab.records()}
     have.discard("")
-    new, dupes = [], 0
+    is_closed = sheet.closed_check()
+    new, dupes, closed = [], 0, 0
     added: dict[str, int] = {}
     for label, names in sources:
         added.setdefault(label, 0)
@@ -316,10 +435,13 @@ def merge_targets(sheet: Sheet, sources: list[tuple[str, list[str]]]) -> dict:
             if key in have:
                 dupes += 1
                 continue
+            if is_closed(name):        # Jay: a closed client is never added back
+                closed += 1
+                continue
             have.add(key)
             new.append({"Company": name, "Source": label})
             added[label] += 1
     tab.append(new)
     counts = {f"added from {label}": n for label, n in added.items()}
-    counts.update({"already there": dupes, "total": len(have)})
+    counts.update({"already there": dupes, "skipped as closed": closed, "total": len(have)})
     return counts

@@ -98,10 +98,11 @@ These predate the 3-month rule. A "must stay" role posted more than 3 months ago
 
 ## Clients
 
-The Plexus client list records each client as active or lapsed. It lives on the Sheet's **Clients** tab, one row per client, with a Status of `current`, `mine` (Jay's own), `past` or `lapsed`. Jay changes a client's tag by changing its Status cell. A blank or unrecognised Status counts as current.
+The Plexus client list records each client as active or lapsed. It lives on the Sheet's **Clients** tab, one row per client, with a Status of `current`, `mine` (Jay's own), `past`, `lapsed` or `closed`. Jay changes a client's tag by changing its Status cell. A blank or unrecognised Status counts as current.
 
 - **Active client:** tag its roles CLIENT and add "check owner before contacting".
 - **Lapsed client:** treat it as a normal BD target.
+- **Closed client** (Jay, 15 Dec 2026): the company has shut down. Still tagged PAST CLIENT. Never watched (its Targets row is set to "off"), never added back to the watch list, and never picked as a name-drop in outreach written for Jay.
 - **Candidates currently at a client:** show them with a "tread carefully" flag.
 
 Never exclude anyone automatically.
@@ -111,6 +112,8 @@ Never exclude anyone automatically.
 - Every current client, Jay's own and colleagues', plus lapsed clients (they count as targets) and the clients that were on the old watcher list.
 - Past clients are not all watched. A past client joins the watch list automatically the first time one of its roles reaches Jay's Solana/Rust feed.
 - Clients sit on the Sheet's Targets tab with a client Source, so they never get a TARGET tag in the feed.
+
+**Sector** (Jay, 15 Dec 2026): the Clients and Targets tabs have a Sector column, which is Jay's. It was filled once from his `Company_Sectors.csv`, imported into the Sheet as a tab, by exact name only. No match stays blank for Jay to fill. Never commit that file, and never write to the column again.
 
 ## Data and safety
 

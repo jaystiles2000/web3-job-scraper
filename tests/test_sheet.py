@@ -28,7 +28,8 @@ def test_merge_adds_once_and_counts_per_source():
         ("target list", ["Nova", "Kite Trading"]),
         ("client list", ["Nova Labs", "Bolt", "Bolt"]),
     ])
-    assert counts == {"added from target list": 2, "added from client list": 1, "already there": 2, "total": 3}
+    assert counts == {"added from target list": 2, "added from client list": 1, "already there": 2,
+                      "skipped as closed": 0, "total": 3}
     assert [r["Source"] for r in s.targets().records()] == ["target list", "target list", "client list"]
     # Second run adds nothing and changes nothing.
     again = sh.merge_targets(s, [("target list", ["Nova", "Kite Trading"])])
@@ -55,7 +56,8 @@ def test_first_sync_fills_empty_tabs_from_the_backup():
     assert s.target_names() == ["Nova", "Kite"]
     # A dropdown on the Status column, so a typo can't slip in.
     rule = s.book.batch_updates[0]["requests"][0]["setDataValidation"]["rule"]
-    assert [v["userEnteredValue"] for v in rule["condition"]["values"]] == ["current", "mine", "past", "lapsed"]
+    assert [v["userEnteredValue"] for v in rule["condition"]["values"]] == ["current", "mine", "past", "lapsed",
+                                                                         "closed"]
 
 
 def test_after_that_the_sheet_wins_over_the_backup():
@@ -194,3 +196,127 @@ def test_the_sheet_wins_when_it_disagrees_with_the_backup(monkeypatch, capsys):
     assert tagger.tag_for("Nova") == st.TAG_TARGET
     out = capsys.readouterr().out
     assert "from the Sheet" in out and "Bolt" not in out and "Kite" not in out
+
+
+def _set(book, tab, company, column, value):
+    ws = book.tabs[tab]
+    header = ws.cells[0]
+    for row in ws.cells[1:]:
+        if row[header.index("Company")] == company:
+            row.extend([""] * (len(header) - len(row)))
+            row[header.index(column)] = value
+            return
+    raise KeyError(company)
+
+
+def _rows(s, tab="Targets"):
+    return {r["Company"]: r for r in (s.targets() if tab == "Targets" else s.clients()).records()}
+
+
+def test_closed_client_is_tagged_past_never_watched_and_never_added_back():
+    book = FakeSpreadsheet()
+    s = sh.Sheet(book)
+    env = {"PLEXUS_TARGETS": "Kite\n", "PLEXUS_CLIENTS": "Bolt\nNova\nNova Labs\n"}
+    sync_targets.sync(s, env)
+    assert set(_rows(s)) == {"Kite", "Bolt", "Nova"}
+    # Jay marks two clients closed in the Clients tab.
+    _set(book, "Clients", "Bolt", "Status", "closed")
+    _set(book, "Clients", "Nova Labs", "Status", "Closed")
+    counts = sync_targets.sync(s, env)
+    rows = _rows(s)
+    assert rows["Bolt"]["Status"] == "off"
+    # "Nova" has its own Clients row (current), so the closed "Nova Labs" doesn't switch it off.
+    assert rows["Nova"]["Status"] == "" and rows["Kite"]["Status"] == ""
+    assert counts["Targets rows switched off (closed clients)"] == 1
+    # The dropdown offers closed.
+    rule = book.batch_updates[-1]["requests"][0]["setDataValidation"]["rule"]
+    assert "closed" in [v["userEnteredValue"] for v in rule["condition"]["values"]]
+    # Tagged PAST CLIENT in the feed, from the Sheet or from a backup line.
+    assert "Bolt, closed" in s.client_lines()
+    tagger = st.Tagger("\n".join(s.client_lines()), "Kite")
+    assert tagger.tag_for("Bolt") == st.TAG_PAST_CLIENT
+    assert st.Tagger("Bolt, closed").tag_for("Bolt Labs") == st.TAG_PAST_CLIENT
+    # Jay deletes Bolt's Targets row: it stays deleted.
+    ws = book.tabs["Targets"]
+    ws.cells = [r for r in ws.cells if r[0] != "Bolt"]
+    sync_targets.sync(s, env)
+    assert "Bolt" not in _rows(s)
+    # A Bolt role reaching the feed never puts it back on the watch list.
+    counts = sh.merge_targets(s, [(sh.SOURCE_FEED_PAST_CLIENT, ["Bolt Labs", "Quill"])])
+    assert counts["skipped as closed"] == 1 and "Bolt Labs" not in _rows(s) and "Quill" in _rows(s)
+    # A second run changes nothing more.
+    assert sync_targets.sync(s, env)["Targets rows switched off (closed clients)"] == 0
+
+
+def _import_tab(book, title, rows):
+    ws = book.add_worksheet(title, 200, 5)
+    ws.cells = [list(r) for r in rows]
+    return ws
+
+
+def test_sector_column_filled_once_from_the_import_tab():
+    book = FakeSpreadsheet()
+    # Tabs made before the Sector column existed, with no spare columns,
+    # like the real Targets tab.
+    old_targets = [c for c in sh.TARGET_COLUMNS if c != "Sector"]
+    t = book.add_worksheet("Targets", 200, len(old_targets))
+    t.cells = [old_targets, ["Kite", "target list"] + [""] * (len(old_targets) - 2),
+               ["Moss", "target list"] + [""] * (len(old_targets) - 2)]
+    c = book.add_worksheet("Clients", 200, 3)
+    c.cells = [["Company", "Status", "Notes"], ["Bolt", "", ""], ["Nova Labs", "past", ""],
+               ["Fern", "lapsed", ""]]
+    s = sh.Sheet(book)
+    # No import tab yet: the column appears, empty, and nothing is renamed.
+    counts = sync_targets.sync(s, {})
+    assert not any("sector" in k for k in counts)
+    assert _rows(s, "Clients")["Bolt"]["Sector"] == ""
+    assert book.tabs["Targets"].cells[0][-1] == "Sector" and t.col_count == len(sh.TARGET_COLUMNS)
+    # Jay fills one himself, then imports his file (File, Import, Insert new sheet).
+    _set(book, "Clients", "Fern", "Sector", "Jay's own")
+    _import_tab(book, "Company_Sectors", [["Company", "Sector"], ["BOLT", "DeFi"], ["Nova", "AI"],
+                                          ["Kite Inc", "Data & Analytics"], ["Fern", "Oracles"]])
+    counts = sync_targets.sync(s, {})
+    clients, targets = _rows(s, "Clients"), _rows(s)
+    assert clients["Bolt"]["Sector"] == "DeFi"          # capitals ignored
+    assert clients["Nova Labs"]["Sector"] == ""          # only a loose match: left for Jay
+    assert clients["Fern"]["Sector"] == "Jay's own"      # never overwritten
+    assert targets["Kite"]["Sector"] == "Data & Analytics" and targets["Bolt"]["Sector"] == "DeFi"
+    assert targets["Moss"]["Sector"] == "" and targets["Fern"]["Sector"] == "Oracles"
+    assert counts["Clients tab sectors filled"] == 1 and counts["Clients tab left blank"] == 1
+    assert counts["Targets tab sectors filled"] == 3 and counts["Targets tab left blank"] == 1
+    # Renamed, so it is used once: a cell Jay clears later stays clear.
+    assert "Company_Sectors" not in book.tabs and "Sectors (used)" in book.tabs
+    _set(book, "Clients", "Bolt", "Sector", "")
+    assert not any("sector" in k for k in sync_targets.sync(s, {}))
+    assert _rows(s, "Clients")["Bolt"]["Sector"] == ""
+    # The watcher never writes a Sector.
+    s.update_target("Kite", {"Sector": "x", "Status": "watching"})
+    assert _rows(s)["Kite"]["Sector"] == "Data & Analytics"
+
+
+def test_a_second_import_or_a_bad_one():
+    book = FakeSpreadsheet()
+    s = sh.Sheet(book)
+    sync_targets.sync(s, {"PLEXUS_CLIENTS": "Bolt\n"})
+    _import_tab(book, "Sectors (used)", [["Company", "Sector"]])
+    # No header row: nothing filled, nothing renamed, the log says why.
+    bad = _import_tab(book, "Sectors", [["Bolt", "DeFi"]])
+    counts = sync_targets.sync(s, {})
+    assert counts["import tab has no Company and Sector columns"] == 1 and bad.title == "Sectors"
+    # Fixed, with a "Sectors (used)" tab already there: renamed with the date.
+    bad.cells.insert(0, ["company", "SECTOR"])
+    sync_targets.sync(s, {})
+    assert _rows(s, "Clients")["Bolt"]["Sector"] == "DeFi"
+    assert bad.title.startswith("Sectors (used) ") and "Sectors" not in book.tabs
+
+
+def test_sync_log_line_has_counts_only(capsys, monkeypatch):
+    book = FakeSpreadsheet()
+    s = sh.Sheet(book)
+    monkeypatch.setattr(sync_targets, "open_sheet", lambda: s)
+    monkeypatch.setenv("PLEXUS_CLIENTS", "Bolt\nQuill, closed\n")
+    _import_tab(book, "Sectors", [["Company", "Sector"], ["Bolt", "DeFi"]])
+    sync_targets.main()
+    out = capsys.readouterr().out
+    assert "Bolt" not in out and "Quill" not in out and "DeFi" not in out
+    assert "1 Clients tab sectors filled" in out

@@ -18,7 +18,16 @@ can't be read.
 The Sheet has an **About** tab explaining every column. In short:
 
 - **Clients** tab: one row per client, with a Status of current, mine,
-  past or lapsed. Changing the Status changes the client's tag.
+  past, lapsed or closed. Changing the Status changes the client's tag.
+  **Closed** means the company has shut down: tagged PAST CLIENT, never
+  watched (its Targets row is set to "off"), never added back to the
+  watch list, and never used as a name-drop.
+- **Sector** (Clients and Targets tabs) is Jay's column. It was filled once
+  from his Company_Sectors file, which he imports into the Sheet as a tab
+  (File, Import, Insert new sheet). Only exact name matches are filled,
+  cells that already have a Sector are left alone, and the tab is then
+  renamed "Sectors (used)" so it is never applied again. The file itself
+  is never committed.
 - **Targets** tab: one row per company, targets and clients. Add a company
   by typing its name in a new row. The next run finds its website and
   careers page by itself.
@@ -40,7 +49,7 @@ The Sheet has an **About** tab explaining every column. In short:
 
 | File | Purpose |
 |---|---|
-| `sync_targets.py` | Fills an empty Clients or Targets tab from the backup secrets, once. Every run, adds current, mine and lapsed clients from the Clients tab to the Targets tab. Past clients are added by the daily feed when one of their roles reaches Jay. Never changes existing rows. |
+| `sync_targets.py` | Fills an empty Clients or Targets tab from the backup secrets, once. Every run, adds current, mine and lapsed clients from the Clients tab to the Targets tab. Past clients are added by the daily feed when one of their roles reaches Jay. Closed clients are never added, and their Targets rows are set to "off", the only change it makes to existing rows. Fills the Sector column once from Jay's imported sectors tab. |
 | `discovery.py` | Finds each company's website, careers page and job platform, checks the page really belongs to the company, and saves it with a confidence level. |
 | `watch.py`, `core.py` | The watcher itself (being rebuilt to read from the Sheet). |
 | `config.yaml` | Cooldown, role lanes and message wording. |
