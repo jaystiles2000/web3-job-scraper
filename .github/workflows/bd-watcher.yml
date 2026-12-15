@@ -34,9 +34,11 @@ jobs:
         run: pip install requests pyyaml gspread google-auth
 
       - name: Sync the watch list to the Sheet
-        # Adds targets, current clients and the old watcher list's clients
-        # to the Targets tab. Never changes rows already there. Skipped
-        # until the Google secrets exist.
+        # The Sheet is the master copy. The two list secrets are only a
+        # backup, used to fill an empty Clients or Targets tab once. Every
+        # run adds current, mine and lapsed clients from the Clients tab to
+        # the Targets tab. Never changes rows already there. Skipped until
+        # the Google secrets exist.
         env:
           GOOGLE_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_SERVICE_ACCOUNT_JSON }}
           SHEET_ID:                    ${{ secrets.SHEET_ID }}

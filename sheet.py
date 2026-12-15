@@ -1,5 +1,10 @@
-"""Jay's private Google Sheet: the target list, each company's careers
-page, and the BD watcher's memory.
+"""Jay's private Google Sheet: the client list, the target list, each
+company's careers page, and the BD watcher's memory.
+
+The Sheet is the master copy (Jay, 15 Dec 2026): Jay edits clients and
+targets here. The PLEXUS_CLIENTS and PLEXUS_TARGETS secrets are only a
+backup, copied in once to fill empty tabs and used for tags on days the
+Sheet can't be read.
 
 The repo and its Actions logs are public, so anything naming target
 companies lives here instead. Nothing in this module prints company
@@ -7,7 +12,9 @@ names: callers log counts only.
 
 Tabs (created on first use, columns found by their header, so Jay can
 reorder or add columns):
-  About           plain-English notes on how the Sheet works
+  About           plain-English notes on how the Sheet works (rewritten
+                  when this text changes)
+  Clients         one row per client, with its Status
   Targets         one row per company to watch (targets and clients)
   Watcher memory  the watcher's notes to itself (don't edit)
 
@@ -18,17 +25,31 @@ from __future__ import annotations
 
 import json
 import os
+import re
 from datetime import datetime, timezone
 
-from company_names import normalise_company
+from company_names import exact_company_key, normalise_company
 
 ABOUT_TAB = "About"
 TARGETS_TAB = "Targets"
+CLIENTS_TAB = "Clients"
 MEMORY_TAB = "Watcher memory"
 
 TARGET_COLUMNS = ["Company", "Source", "Website", "Careers URL", "Platform", "How read",
                   "Confidence", "Evidence", "Status", "Last checked", "Jay's notes"]
 MEMORY_COLUMNS = ["Company", "Kind", "Key", "Value", "Updated"]
+CLIENT_COLUMNS = ["Company", "Status", "Notes"]
+
+# Client Status values, the same words as the suffixes in PLEXUS_CLIENTS.
+# A blank or unrecognised Status counts as current, the cautious choice
+# (the CLIENT tag says "check owner before contacting").
+STATUS_CURRENT, STATUS_MINE, STATUS_PAST, STATUS_LAPSED = "current", "mine", "past", "lapsed"
+CLIENT_STATUSES = [STATUS_CURRENT, STATUS_MINE, STATUS_PAST, STATUS_LAPSED]
+# When one company has several lines in the backup list, the most specific wins.
+_STATUS_PRIORITY = {STATUS_MINE: 0, STATUS_CURRENT: 1, STATUS_PAST: 2, STATUS_LAPSED: 3}
+# Clients the BD watcher watches. Past clients join when they reach Jay's feed.
+WATCHED_STATUSES = {STATUS_CURRENT, STATUS_MINE, STATUS_LAPSED}
+_LINE_RE = re.compile(r"^(.*?),\s*(mine|past|lapsed)\s*$", re.IGNORECASE)
 
 # Where a row came from (the Source column). Client rows are watched like
 # targets but never count as targets when the daily feed adds its tags.
@@ -45,13 +66,24 @@ CONFIRMED = "confirmed by Jay"
 ABOUT_TEXT = [
     ["How this Sheet works"],
     [""],
+    ["This Sheet is the master copy. Edit clients and targets here."],
+    ["The PLEXUS_CLIENTS and PLEXUS_TARGETS secrets are only a backup. They were copied in once, and they are used for tags only on a day the Sheet can't be read. Your Telegram digest says when that happens."],
+    [""],
+    ["Clients: one row per client. Change a client's Status cell to change its tag. The next feed and watcher run use it."],
+    ["current: a colleague's current client. Tagged CLIENT (check owner before contacting) and watched."],
+    ["mine: your own current client. Tagged MY CLIENT and watched."],
+    ["past: worked with before. Tagged PAST CLIENT. Watched once one of its roles reaches your feed."],
+    ["lapsed: treated as a normal target. Tagged TARGET and watched."],
+    ["A blank or unrecognised Status counts as current, the cautious choice. Add a new client by typing its name and Status in a new row."],
+    [""],
     ["Targets: one row per company the BD watcher looks after, targets and clients. Source says where it came from."],
-    ["Add a company by typing its name in a new row. Past clients are added when one of their roles reaches your feed."],
+    ["Add a target by typing its name in a new row. To remove a target, delete its row."],
+    ["Current, mine and lapsed clients are added here by themselves. Past clients are added when one of their roles reaches your feed."],
     ["The watcher finds its website and careers page by itself on its next run, and fills in the other columns."],
     ["Confidence: high or medium rows are watched. Uncertain rows are not watched until you check them."],
     ["To fix a row: correct the Careers URL (and Website if needed), then set Confidence to 'confirmed by Jay'."],
     ["The watcher never changes a row marked 'confirmed by Jay', apart from Last checked."],
-    ["To stop watching a company without deleting it, set Status to 'off'."],
+    ["To stop watching a company, set its Status here to 'off'. Deleting a current client's row doesn't stick, because current clients are always added back."],
     ["Status 'no careers page' is rechecked monthly. Status 'blocked' means a bot check, which is never bypassed."],
     ["Jay's notes is yours. The watcher never writes in it."],
     [""],
@@ -136,9 +168,68 @@ class Sheet:
             return self.book.add_worksheet(title=title, rows=200, cols=max(cols, 5))
 
     def about(self) -> None:
+        """The About tab is the watcher's. It is rewritten when this text changes."""
         ws = self._worksheet(ABOUT_TAB, 1)
-        if not ws.get_all_values():
+        have = [[(row[0] if row else "")] for row in ws.get_all_values()]
+        while have and not have[-1][0]:
+            have.pop()
+        if have != ABOUT_TEXT:
+            ws.clear()
             ws.update(range_name="A1", values=ABOUT_TEXT, value_input_option="RAW")
+
+    def clients(self) -> Tab:
+        return Tab(self._worksheet(CLIENTS_TAB, len(CLIENT_COLUMNS)), CLIENT_COLUMNS)
+
+    def client_rows(self) -> list[tuple[str, str]]:
+        """(company, status) for every row on the Clients tab."""
+        out = []
+        for rec in self.clients().records():
+            name = rec.get("Company", "").strip()
+            if name:
+                status = rec.get("Status", "").strip().lower()
+                out.append((name, status if status in CLIENT_STATUSES else STATUS_CURRENT))
+        return out
+
+    def client_lines(self) -> list[str]:
+        """The Clients tab in the same format as the PLEXUS_CLIENTS secret,
+        so the feed's Tagger reads both the same way."""
+        return [name if status == STATUS_CURRENT else f"{name}, {status}"
+                for name, status in self.client_rows()]
+
+    def seed_clients(self, backup_text: str) -> int:
+        """Fill an empty Clients tab from the PLEXUS_CLIENTS backup, once.
+        After that the tab is Jay's and this never writes to it again.
+        Returns the number of rows added."""
+        sheet_tab = self.clients()
+        if sheet_tab.records():
+            return 0
+        best: dict[str, tuple[str, str]] = {}
+        for raw in (backup_text or "").splitlines():
+            line = raw.strip()
+            m = _LINE_RE.match(line)
+            name, status = (m.group(1).strip(), m.group(2).lower()) if m else (line, STATUS_CURRENT)
+            key = exact_company_key(name)
+            if not key:
+                continue
+            if key not in best or _STATUS_PRIORITY[status] < _STATUS_PRIORITY[best[key][1]]:
+                best[key] = (best.get(key, (name, ""))[0], status)
+        sheet_tab.append([{"Company": n, "Status": st} for n, st in best.values()])
+        self._status_dropdown(sheet_tab)
+        return len(best)
+
+    def _status_dropdown(self, tab: Tab) -> None:
+        """A dropdown on the Status column, so a typo can't slip in. Best
+        effort: the Sheet works the same without it."""
+        try:
+            col = CLIENT_COLUMNS.index("Status")
+            self.book.batch_update({"requests": [{"setDataValidation": {
+                "range": {"sheetId": tab.ws.id, "startRowIndex": 1,
+                          "startColumnIndex": col, "endColumnIndex": col + 1},
+                "rule": {"condition": {"type": "ONE_OF_LIST",
+                                       "values": [{"userEnteredValue": v} for v in CLIENT_STATUSES]},
+                         "showCustomUi": True, "strict": False}}}]})
+        except Exception:  # noqa: BLE001
+            pass
 
     def targets(self) -> Tab:
         return Tab(self._worksheet(TARGETS_TAB, len(TARGET_COLUMNS)), TARGET_COLUMNS)

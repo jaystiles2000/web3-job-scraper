@@ -152,3 +152,18 @@ def test_past_client_not_added_if_the_feed_was_not_sent(tmp_path, monkeypatch):
         raise OSError("telegram down")
     fake = _feed_with_sheet(tmp_path, monkeypatch, "Rust Engineer\n🏢 Cobalt Finance\n🔗 https://x\n", post=fail)
     assert fake.targets().records() == []
+
+
+def test_digest_says_when_tags_came_from_the_backup(tmp_path, monkeypatch):
+    sent = []
+    post = lambda url, data, ct: sent.append(data.decode())  # noqa: E731
+    digest = "Rust Engineer\n🏢 Acme Labs\n🔗 https://x\n"
+    # Empty Sheet: the backup lists are used, and the digest says so.
+    fake = _feed_with_sheet(tmp_path, monkeypatch, digest, post=post)
+    assert "backup lists" in sent[0] and "CLIENT" in sent[0]
+    # Once the Sheet has its Clients and Targets rows, no note.
+    fake.seed_clients(CLIENTS)
+    fake.targets().append([{"Company": "Nova", "Source": "target list"}])
+    sent.clear()
+    st.main(tmp_path)
+    assert "backup lists" not in sent[0] and "CLIENT" in sent[0]

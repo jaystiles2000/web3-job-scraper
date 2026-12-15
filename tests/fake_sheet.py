@@ -52,4 +52,8 @@ class FakeSpreadsheet:
 
     def add_worksheet(self, title, rows, cols):
         self.tabs[title] = FakeWorksheet(title)
+        self.tabs[title].id = len(self.tabs)
         return self.tabs[title]
+
+    def batch_update(self, body):
+        self.batch_updates = getattr(self, "batch_updates", []) + [body]

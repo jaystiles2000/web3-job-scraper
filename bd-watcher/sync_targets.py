@@ -1,21 +1,25 @@
-"""Fill the Sheet's Targets tab with one list of companies to watch
-(Jay, 15 Dec 2026):
+"""Keep the Sheet's watch list (Targets tab) up to date.
 
-  1. every company in the PLEXUS_TARGETS secret
-  2. every current client in PLEXUS_CLIENTS (his own and colleagues'),
-     but not past clients (lines ending ", past")
-  3. the clients that were on the old watcher list (companies.yaml)
+The Sheet is the master copy (Jay, 15 Dec 2026). The PLEXUS_CLIENTS and
+PLEXUS_TARGETS secrets are only a backup, used here just once each:
 
-Past clients join later, one at a time, when one of their roles reaches
-Jay's Solana/Rust feed (see send_telegram.py).
+  1. An empty Clients tab is filled from PLEXUS_CLIENTS, with each
+     client's Status (current, mine, past or lapsed).
+  2. An empty Targets tab is filled from PLEXUS_TARGETS.
 
-Rows already on the tab are never changed, and Jay's own edits stay.
-Prints counts only: the repo and its logs are public.
+After that, Jay's edits in the Sheet stand. A target he deletes stays
+deleted. Every run, current, mine and lapsed clients from the Clients tab
+are added to the Targets tab, so they are watched. Past clients join
+later, one at a time, when one of their roles reaches Jay's Solana/Rust
+feed (see send_telegram.py). The clients from the old watcher list were
+added once, on 15 Dec, and stay.
+
+Rows already on the Targets tab are never changed. Prints counts only:
+the repo and its logs are public.
 """
 from __future__ import annotations
 
 import os
-import re
 import sys
 from pathlib import Path
 
@@ -23,48 +27,19 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent))
 sys.path.insert(0, str(HERE))
 
-from company_names import exact_company_key, normalise_company  # noqa: E402
-from sheet import (SOURCE_CLIENTS, SOURCE_OLD_WATCHER_CLIENTS, SOURCE_TARGETS,  # noqa: E402
-                   merge_targets, open_sheet)
-
-_SUFFIX_RE = re.compile(r",\s*(mine|past|lapsed)\s*$", re.IGNORECASE)
-_PAST_RE = re.compile(r",\s*past\s*$", re.IGNORECASE)
-
-
-def client_checker(clients_text: str):
-    names = [_SUFFIX_RE.sub("", line.strip()) for line in (clients_text or "").splitlines()]
-    loose = {normalise_company(n) for n in names if n}
-    exact = {exact_company_key(n) for n in names if n}
-    loose.discard("")
-    exact.discard("")
-    return lambda name: normalise_company(name) in loose or exact_company_key(name) in exact
-
-
-def current_clients(clients_text: str) -> list[str]:
-    """Client names without their suffix, leaving out past clients."""
-    return [_SUFFIX_RE.sub("", line.strip()).strip()
-            for line in (clients_text or "").splitlines()
-            if line.strip() and not _PAST_RE.search(line)]
-
-
-def old_watcher_names(path: Path = HERE / "companies.yaml") -> list[str]:
-    if not path.exists():
-        return []
-    text = path.read_text(encoding="utf-8")
-    return [m.group(1).strip().strip("'\"") for m in re.finditer(r"^\s*-?\s*name:\s*(.+?)\s*$", text, re.M)]
+from sheet import SOURCE_CLIENTS, SOURCE_TARGETS, WATCHED_STATUSES, merge_targets, open_sheet  # noqa: E402
 
 
 def sync(sheet, env=os.environ) -> dict:
-    clients_text = env.get("PLEXUS_CLIENTS", "")
-    targets = [line for line in env.get("PLEXUS_TARGETS", "").splitlines() if line.strip()]
-    is_client = client_checker(clients_text)
-    # The old watcher's other companies are all on the target list already.
-    old_clients = [n for n in old_watcher_names() if is_client(n)]
-    return merge_targets(sheet, [
-        (SOURCE_TARGETS, targets),
-        (SOURCE_CLIENTS, current_clients(clients_text)),
-        (SOURCE_OLD_WATCHER_CLIENTS, old_clients),
-    ])
+    counts = {"Clients tab rows added from the backup list": sheet.seed_clients(env.get("PLEXUS_CLIENTS", ""))}
+    sources = []
+    if not sheet.targets().records():
+        targets = [line for line in env.get("PLEXUS_TARGETS", "").splitlines() if line.strip()]
+        sources.append((SOURCE_TARGETS, targets))
+    watched = [name for name, status in sheet.client_rows() if status in WATCHED_STATUSES]
+    sources.append((SOURCE_CLIENTS, watched))
+    counts.update(merge_targets(sheet, sources))
+    return counts
 
 
 def main() -> int:
@@ -73,7 +48,7 @@ def main() -> int:
         print("GOOGLE_SERVICE_ACCOUNT_JSON or SHEET_ID not set, nothing synced")
         return 0
     counts = sync(sheet)
-    print("Targets tab: " + ", ".join(f"{v} {k}" for k, v in counts.items()))
+    print("Sheet: " + ", ".join(f"{v} {k}" for k, v in counts.items()))
     return 0
 
 
