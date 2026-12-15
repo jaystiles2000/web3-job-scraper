@@ -38,10 +38,9 @@ class FakeWeb:
     def add_html(self, url, text, final_url=None):
         self.pages[url] = FakeResponse(final_url or url, text=text)
 
-    def ashby_ad(self, slug, job_id, text, per_job_api=False, published=None):
+    def ashby_ad(self, slug, job_id, text, published=None):
         """Real Ashby: the public board feed lists every ad with its text,
-        the per-job API answers 401. per_job_api=True also serves the
-        per-job API (only used to test Hugo's unchanged reader)."""
+        the per-job API answers 401 (not served here)."""
         board_url = f"https://api.ashbyhq.com/posting-api/job-board/{slug}"
         board = self.pages.get(board_url)
         jobs = board.json()["jobs"] if board else []
@@ -51,9 +50,6 @@ class FakeWeb:
             post["publishedAt"] = published
         jobs.append(post)
         self.add_json(board_url, {"jobs": jobs})
-        if per_job_api:
-            self.add_json(f"https://api.ashbyhq.com/posting-api/job-board/{slug}/{job_id}",
-                          {"descriptionPlain": text})
 
     def greenhouse_ad(self, slug, job_id, text):
         self.add_json(f"https://boards-api.greenhouse.io/v1/boards/{slug}/jobs/{job_id}",

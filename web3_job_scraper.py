@@ -2998,14 +2998,16 @@ def _fetch_description_lever(slug: str, job_id: str) -> str:
 
 
 def _fetch_description_ashby(slug: str, job_id: str) -> str:
+    """Ashby's per-job API answers 401 Unauthorized (it never worked), so read
+    the company's public board feed instead and pick the ad by id. The feed
+    is fetched once per company per run and shared with Jay's feed. Plain
+    get(), so Hugo's and jay_personal's reads don't use Jay's read budget."""
     try:
-        r = get(f"https://api.ashbyhq.com/posting-api/job-board/{slug}/{job_id}")
-        if r is None or r.status_code != 200:
+        board = _ashby_board(slug, fetch=get)
+        rec = (board or {}).get(job_id.lower())
+        if not rec:
             return ""
-        data = r.json()
-        # Ashby wraps the record under "job" sometimes, flat other times.
-        rec = data.get("job") if isinstance(data.get("job"), dict) else data
-        txt = rec.get("descriptionText") or rec.get("descriptionPlain") or ""
+        txt = rec.get("descriptionPlain") or ""
         if not txt:
             txt = _strip_html(rec.get("descriptionHtml", "") or "")
         return txt
@@ -3233,10 +3235,9 @@ def _polite_get(url: str):
     return get(url, timeout=15)
 
 
-# Ashby's per-job API answers 401 Unauthorized, so Jay's feed reads Ashby
+# Ashby's per-job API answers 401 Unauthorized, so every feed reads Ashby
 # ads from the public job-board feed instead: one request per company
-# returns every open ad with its full text. (Hugo's and jay_personal's
-# reader, _fetch_description_ashby, is deliberately left unchanged.)
+# returns every open ad with its full text.
 ASHBY_BOARD_API = "https://api.ashbyhq.com/posting-api/job-board/{slug}"
 _ASHBY_BOARDS: dict[str, dict | None] = {}
 
@@ -3250,14 +3251,16 @@ def _ashby_slug_variants(slug: str) -> list[str]:
     return out
 
 
-def _ashby_board(slug: str) -> dict | None:
-    """{job id: posting} for one Ashby board, cached for the run."""
+def _ashby_board(slug: str, fetch=None) -> dict | None:
+    """{job id: posting} for one Ashby board, cached for the run. Jay's feed
+    fetches with _polite_get (read budget), Hugo's reader with plain get."""
+    fetch = fetch or _polite_get
     key = slug.replace("%20", "-").lower()
     if key in _ASHBY_BOARDS:
         return _ASHBY_BOARDS[key]
     board = None
     for variant in _ashby_slug_variants(slug):
-        r = _polite_get(ASHBY_BOARD_API.format(slug=variant))
+        r = fetch(ASHBY_BOARD_API.format(slug=variant))
         if r == "over_budget":
             return None
         try:

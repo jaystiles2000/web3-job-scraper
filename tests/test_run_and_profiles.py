@@ -10,7 +10,7 @@ from conftest import FakeResponse, job
 
 
 # ---------------------------------------------------------------------------
-# Hugo's description reading is unchanged
+# Hugo's description reading: unchanged except Ashby, which now works
 # ---------------------------------------------------------------------------
 
 @pytest.mark.parametrize("url", [
@@ -27,7 +27,7 @@ def test_hugo_reader_still_ignores_non_ats_links(web, url):
 
 
 def test_hugo_reader_same_text_for_ats_links(web):
-    web.ashby_ad("helius", "fbe6a0fa-e4b1-4d3f-857c-01be00738d5f", "Rust and Solana.", per_job_api=True)
+    web.ashby_ad("helius", "fbe6a0fa-e4b1-4d3f-857c-01be00738d5f", "Rust and Solana.")
     web.greenhouse_ad("figment", "123", "Staking infra in Rust.")
     web.lever_ad("jito", "17bc3788-4101-4c32-b852-6a1650115b46", "MEV in Rust.")
     assert w._description_for({"url": "https://jobs.ashbyhq.com/helius/fbe6a0fa-e4b1-4d3f-857c-01be00738d5f"}) == "rust and solana."
@@ -186,14 +186,28 @@ def test_getro_falls_back_to_html(web):
     assert [(j["title"], j["company"]) for j in jobs] == [("Rust Engineer", "Helius")]
 
 
-def test_hugo_ashby_reader_untouched_when_per_job_api_refuses(web):
-    """Real Ashby answers 401 on the per-job API. Hugo's reader still gets
-    nothing (unchanged), while Jay's feed reads the board feed."""
-    url = "https://jobs.ashbyhq.com/phantom/d64dd80a-8745-482e-9da3-797cf51b003b"
-    web.ashby_ad("phantom", "d64dd80a-8745-482e-9da3-797cf51b003b", "Phantom is a Solana wallet.")
-    assert w._description_for({"url": url}) == ""
-    j = job("Creative Operations Manager", "Phantom", url, "Direct")
-    assert len(w.jay_select([j], {}, {}, {}, "2026-12-14")) == 1
+def test_hugo_ashby_reader_uses_the_board_feed(web):
+    """Real Ashby answers 401 on the per-job API (the fake does too), so
+    Hugo's reader now reads the company's board feed, once per company,
+    without touching Jay's read budget."""
+    ids = ["d64dd80a-8745-482e-9da3-797cf51b003b", "e9b7f265-ea29-40f9-91df-f38950d64526"]
+    web.ashby_ad("phantom", ids[0], "Phantom is a wallet. We write Rust.")
+    web.ashby_ad("phantom", ids[1], "Talent partner for our recruiting team.")
+    first = {"title": "Backend Engineer", "company": "Phantom", "url": f"https://jobs.ashbyhq.com/phantom/{ids[0]}"}
+    second = {"title": "People Partner", "company": "Phantom", "url": f"https://jobs.ashbyhq.com/phantom/{ids[1]}"}
+    assert w._description_for(first) == "phantom is a wallet. we write rust."
+    assert w._matches_hugo(dict(first)) is True
+    assert w._description_for(second) == "talent partner for our recruiting team."
+    assert web.requested.count("https://api.ashbyhq.com/posting-api/job-board/phantom") == 1
+    assert not any(u.count("/") > 5 and "posting-api" in u for u in web.requested)  # no per-job calls
+    assert w.JAY_FETCH_STATS["fetches"] == 0
+
+
+def test_hugo_ashby_reader_unknown_job_gives_empty_text(web):
+    web.ashby_ad("phantom", "d64dd80a-8745-482e-9da3-797cf51b003b", "Rust.")
+    gone = {"url": "https://jobs.ashbyhq.com/phantom/00000000-0000-0000-0000-000000000000"}
+    assert w._description_for(gone) == ""
+    assert w._description_for({"url": "https://jobs.ashbyhq.com/nosuchboard/00000000-0000-0000-0000-000000000000"}) == ""
 
 
 def test_ashby_board_feed_read_once_per_company(web):
