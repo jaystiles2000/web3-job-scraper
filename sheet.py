@@ -78,7 +78,7 @@ CLIENT_SOURCES = {SOURCE_CLIENTS, SOURCE_OLD_WATCHER_CLIENTS, SOURCE_FEED_PAST_C
 JAY_ONLY_COLUMNS = {"Company", "Jay's notes", "Sector"}
 CONFIRMED = "confirmed by Jay"
 # On a row Jay has confirmed, the watcher only fills in how to read it.
-CONFIRMED_ROW_COLUMNS = {"Platform", "How read", "Status", "Last checked"}
+CONFIRMED_ROW_COLUMNS = {"Platform", "How read", "Status", "Evidence", "Last checked"}
 
 ABOUT_TEXT = [
     ["How this Sheet works"],
