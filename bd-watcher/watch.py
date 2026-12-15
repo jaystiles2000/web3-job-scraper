@@ -1,256 +1,277 @@
-"""BD Trigger Watcher — scheduled runner.
+"""BD watcher: check each target company's careers page and alert Jay to
+new roles. Run twice a day by .github/workflows/bd-watcher.yml, after
+discovery.
 
-Called twice daily by GitHub Actions. For each watchlist company:
-  1. Fetch current jobs from its ATS (if known).
-  2. Otherwise, if fallback board hasn't been fetched, fetch it once.
-  3. Classify each job into a lane.
-  4. Dedupe against state.json (never alert twice on the same job id).
-  5. Apply per-company cooldown (max one instant alert per company per
-     cooldown_days) — extra roles fold into the alert's "+N more" line
-     or wait for the next window.
-  6. First-run: seed state silently, alert on nothing.
-  7. Send instant alerts + daily digest to Telegram.
+  1. Reads the rows in the Sheet's Targets tab marked "watching" (found
+     and checked by discovery, or confirmed by Jay).
+  2. Reads each careers page the cheapest way first (see readers.py).
+  3. The first time a company is read, its current roles are remembered
+     silently, so Jay is only told about roles that appear after that.
+  4. New roles are sorted into lanes. At most one instant alert per
+     company per cooldown period. The rest go into a digest. At weekends
+     everything goes into the digest.
+  5. Memory (roles seen, last alert, page fingerprints) is kept in the
+     Sheet's "Watcher memory" tab, not in this public repo.
 
-Env:
-  TELEGRAM_TOKEN / TELEGRAM_BOT_TOKEN  — bot auth
-  TELEGRAM_CHAT_ID                     — target chat
-  BD_WATCHER_DRY_RUN=1                 — parse + classify + log, no send
+The log prints counts only, never company names. With BD_WATCHER_DRY_RUN=1
+nothing is sent and the memory is not changed: the alerts it would send go
+to the Sheet's "Test run" tab for Jay to look at.
 """
-
 from __future__ import annotations
 
+import html
+import json
 import os
 import sys
-import time
-from datetime import datetime, timezone
+from collections import Counter
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).parent))
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE.parent))
+sys.path.insert(0, str(HERE))
 
-from core import (  # noqa: E402
-    angle_for, classify_lane, fetch_jobs, fetch_solana_jobs_board,
-    format_digest, format_instant, load_companies, load_config,
-    load_state, log, match_fallback_to_watchlist, now_iso,
-    save_state, send_telegram, stable_job_id, within_cooldown,
-)
+import discovery as d  # noqa: E402
+import readers as r  # noqa: E402
+from core import angle_for, classify_lane, load_config, stable_job_id  # noqa: E402
 
-
-DRY = os.environ.get("BD_WATCHER_DRY_RUN") == "1"
-
-
-def collect_from_ats(companies: list[dict], delay: float) -> tuple[list[dict], int, int]:
-    """For every company with a known ATS, return (jobs, ok_count, fail_count).
-    Each job dict has: company (canonical name from watchlist), title, url,
-    location, posted_at, _source ('greenhouse'/'lever'/'ashby'), _watch (ref
-    to the watchlist entry), _job_id."""
-    jobs: list[dict] = []
-    ok = fail = 0
-    for c in companies:
-        ats = (c.get("ats") or "").lower()
-        if ats not in ("greenhouse", "lever", "ashby"):
-            continue
-        time.sleep(delay)
-        listings, err = fetch_jobs(c)
-        if err:
-            log(f"  ⚠️  {c['name']} ({ats}/{c['ats_id']}): {err}")
-            fail += 1
-            continue
-        ok += 1
-        for j in listings:
-            jobs.append({
-                "company": c["name"],
-                "title": j["title"],
-                "url": j["url"],
-                "location": j.get("location", ""),
-                "posted_at": j.get("posted_at", ""),
-                "_source": ats,
-                "_watch": c,
-                "_job_id": stable_job_id(ats, c["ats_id"], j.get("external_id"),
-                                         c["name"], j["title"], j["url"]),
-            })
-    return jobs, ok, fail
+FORGET_AFTER_DAYS = 180      # roles not seen for this long are forgotten
+TEST_RUN_NEW_DAYS = 7        # dry run: roles posted this recently count as new
+WATCHABLE = {"high", "medium", d.CONFIRMED}
 
 
-def collect_from_fallback(companies: list[dict]) -> list[dict]:
-    """Fetch jobs.solana.com and match against `ats: none` watchlist
-    companies (or any company without a resolved ATS)."""
-    fallback_targets = [
-        c for c in companies
-        if (c.get("ats") or "").lower() in ("", "none")
-    ]
-    if not fallback_targets:
-        return []
-    board = fetch_solana_jobs_board()
-    if not board:
-        log("  ⚠️  jobs.solana.com returned nothing (fallback disabled this run)")
-        return []
-    matched = match_fallback_to_watchlist(board, fallback_targets)
-    out = []
-    for m in matched:
-        watch = m["_watch"]
-        out.append({
-            "company": watch["name"],
-            "title": m["title"],
-            "url": m["url"],
-            "location": m.get("location", ""),
-            "posted_at": m.get("posted_at", ""),
-            "_source": "solana-board",
-            "_watch": watch,
-            "_job_id": stable_job_id("solana-board", None, None,
-                                     watch["name"], m["title"], m["url"]),
-        })
-    return out
+def _days_between(a: str, b: str) -> int:
+    try:
+        return (datetime.strptime(b[:10], "%Y-%m-%d") - datetime.strptime(a[:10], "%Y-%m-%d")).days
+    except ValueError:
+        return 10 ** 6
 
 
-def run() -> int:
-    config = load_config()
-    companies = load_companies()
-    state = load_state()
+class Memory:
+    """What the watcher remembers between runs, one Sheet row per fact."""
 
-    delay = float(config.get("request_delay_seconds", 0.4))
-    cooldown_days = int(config.get("cooldown_days", 7))
-    max_fail_ratio = float(config.get("max_ats_failure_ratio", 0.25))
+    def __init__(self, records: list[dict]):
+        self.jobs: dict[tuple[str, str], list[str]] = {}    # (company, id) -> [first seen, last seen]
+        self.seeded: dict[str, str] = {}
+        self.alerted: dict[str, str] = {}
+        self.pages: dict[str, dict] = {}
+        for rec in records:
+            company, kind = rec.get("Company", ""), rec.get("Kind", "")
+            if kind == "job":
+                self.jobs[(company, rec.get("Key", ""))] = [rec.get("Value", ""), rec.get("Updated", "")]
+            elif kind == "seeded":
+                self.seeded[company] = rec.get("Value", "")
+            elif kind == "alerted":
+                self.alerted[company] = rec.get("Value", "")
+            elif kind == "page":
+                try:
+                    self.pages[company] = json.loads(rec.get("Value", "") or "{}")
+                except ValueError:
+                    pass
+
+    def new_roles(self, company: str, ids: list[str], today: str) -> list[str]:
+        """Remember these roles and return the ones never seen before. The
+        first read of a company is silent."""
+        first_read = company not in self.seeded
+        new = [] if first_read else [i for i in ids if (company, i) not in self.jobs]
+        for i in ids:
+            first = self.jobs.get((company, i), [today])[0] or today
+            self.jobs[(company, i)] = [first, today]
+        if first_read:
+            self.seeded[company] = today
+        return new
+
+    def note_page(self, company: str, url: str, chars: int, fingerprint: str, today: str) -> bool:
+        """For pages waiting for the Claude step. Returns True if it changed."""
+        p = self.pages.get(company) or {"url": url, "since": today, "checks": 0, "changes": 0}
+        changed = bool(p.get("fingerprint")) and p.get("fingerprint") != fingerprint
+        p.update(url=url, fingerprint=fingerprint, chars=chars, checks=int(p.get("checks", 0)) + 1,
+                 changes=int(p.get("changes", 0)) + int(changed), last=today)
+        self.pages[company] = p
+        return changed
+
+    def records(self, today: str) -> list[dict]:
+        out = []
+        for (company, key), (first, last) in sorted(self.jobs.items()):
+            if _days_between(last, today) <= FORGET_AFTER_DAYS:
+                out.append({"Company": company, "Kind": "job", "Key": key, "Value": first, "Updated": last})
+        out += [{"Company": c, "Kind": "seeded", "Value": v, "Updated": v} for c, v in sorted(self.seeded.items())]
+        out += [{"Company": c, "Kind": "alerted", "Value": v, "Updated": v} for c, v in sorted(self.alerted.items())]
+        out += [{"Company": c, "Kind": "page", "Key": p.get("url", ""), "Value": json.dumps(p, sort_keys=True),
+                 "Updated": p.get("last", "")} for c, p in sorted(self.pages.items())]
+        return out
+
+
+def watchable(row: dict) -> bool:
+    return ((row.get("Status") or "").strip().lower() == d.WATCHING
+            and (row.get("Confidence") or "").strip().lower() in WATCHABLE
+            and bool((row.get("Careers URL") or "").strip()))
+
+
+# ---------------------------------------------------------------------------
+# Messages for Jay (plain English, no em dashes or semicolons)
+# ---------------------------------------------------------------------------
+
+def format_instant(company: str, job: dict, lane: str, angle: str, prefix: str, extra: int) -> str:
+    lines = [f"<b>{html.escape(prefix)}: {html.escape(company)}</b>",
+             f"Role: {html.escape(job['title'])}",
+             f"Lane: {lane.replace('_', ' ')}"]
+    if job.get("posted_at"):
+        lines.append(f"Posted: {job['posted_at']}")
+    lines.append(f"Link: {html.escape(job['url'])}")
+    if extra > 0:
+        lines.append(f"(+{extra} more new at this company, in the digest)")
+    lines += ["", f"Angle: {html.escape(angle)}"]
+    return "\n".join(lines)
+
+
+def format_digest(items: list[tuple[str, dict]], prefix: str, today: str) -> str:
+    lines = [f"<b>{html.escape(prefix)} {today}</b>"]
+    for company, job in items:
+        lines.append(f"{html.escape(company)}: {html.escape(job['title'])}\n{html.escape(job['url'])}")
+    return "\n\n".join(lines)
+
+
+def format_blocked(names: list[str]) -> str:
+    return ("<b>BD watcher: careers pages now blocked</b>\n"
+            "These pages showed a bot check or refused the watcher, so it stopped (never bypassed). "
+            "Try the company's job board on a VC portfolio site, or check by hand:\n"
+            + ", ".join(html.escape(n) for n in sorted(names)))
+
+
+# ---------------------------------------------------------------------------
+
+def run(sheet, config: dict, today: str, weekend: bool, dry: bool) -> tuple[dict, list[str]]:
+    """One watcher run. Returns (counts for the log, messages for Jay)."""
+    rows = [row for row in sheet.targets().records() if watchable(row)]
+    memory = Memory(sheet.memory().records())
+    lanes = config.get("lanes") or {}
     instant_lanes = set(config.get("instant_lanes") or [])
-    digest_lanes = set(config.get("digest_lanes") or [])
-    lanes_cfg = config.get("lanes") or {}
-    angles_cfg = config.get("angles") or {}
-    prefix_instant = config.get("prefix_instant", "🎯 BD TRIGGER")
-    prefix_digest = config.get("prefix_digest", "📋 BD DIGEST")
-    prefix_warning = config.get("prefix_warning", "⚠️ BD Watcher warning")
+    cooldown_days = int(config.get("cooldown_days", 7))
 
-    log(f"Loaded {len(companies)} companies. dry_run={DRY}")
+    counts: Counter = Counter(companies=len(rows))
+    new_by_company: dict[str, list[dict]] = {}
+    blocked: list[str] = []
+    gone_confirmed: list[str] = []
+    for row in rows:
+        company = row["Company"].strip()
+        res = r.read_row(row)
+        counts[res.status] += 1
+        if res.status == r.BLOCKED:
+            blocked.append(company)
+            if not dry:
+                sheet.update_target(company, {
+                    "Status": d.BLOCKED, "Last checked": today,
+                    "Evidence": f"Watcher stopped at {res.note}. Try a VC portfolio job board, or check by hand."})
+        elif res.status == r.GONE and not dry:
+            if (row.get("Confidence") or "").strip().lower() == d.CONFIRMED:
+                gone_confirmed.append(company)
+                sheet.update_target(company, {"Status": d.NEEDS_JAY, "Last checked": today,
+                                              "Evidence": "The careers page you confirmed has gone. Please check it."})
+            else:
+                sheet.update_target(company, {"Status": "", "Last checked": today,
+                                              "Evidence": "Careers page gone. Discovery will look for it again."})
+        elif res.status == r.NEEDS_CLAUDE:
+            counts["claude page chars"] += res.chars
+            counts["claude pages changed"] += memory.note_page(company, row["Careers URL"].strip(),
+                                                               res.chars, res.fingerprint, today)
+        elif res.status == r.READ:
+            platform = (row.get("Platform") or "page").strip()
+            _, board = d.detect_ats(row["Careers URL"])
+            by_id = {stable_job_id(platform, board, j["external_id"], j["title"], j["url"]): j for j in res.jobs}
+            counts["roles open"] += len(by_id)
+            first_read = company not in memory.seeded
+            counts["companies seeded"] += first_read
+            if dry and first_read:
+                new = [j for j in by_id.values()
+                       if j.get("posted_at") and _days_between(j["posted_at"], today) <= TEST_RUN_NEW_DAYS]
+            else:
+                new = [by_id[i] for i in memory.new_roles(company, list(by_id), today)]
+            if new:
+                new_by_company[company] = new
 
-    ats_jobs, ok, fail = collect_from_ats(companies, delay)
-    fallback_jobs = collect_from_fallback(companies)
-    all_jobs = ats_jobs + fallback_jobs
-    log(f"Fetched jobs: ats={len(ats_jobs)} (ok={ok} fail={fail}) fallback={len(fallback_jobs)}")
+    messages: list[str] = []
+    attempted = counts[r.READ] + counts[r.FAILED]
+    ratio = float(config.get("max_ats_failure_ratio", 0.25))
+    if attempted and counts[r.FAILED] / attempted > ratio:
+        messages.append(f"<b>{html.escape(config.get('prefix_warning', 'BD watcher warning'))}</b>\n"
+                        f"{counts[r.FAILED]} of {attempted} careers pages could not be read this run. Worth a look.")
 
-    # ATS failure warning
-    total_probed = ok + fail
-    if total_probed > 0 and (fail / total_probed) > max_fail_ratio:
-        msg = (
-            f"<b>{prefix_warning}</b>\n"
-            f"{fail} of {total_probed} ATS calls failed this run "
-            f"({int(100 * fail / total_probed)}%). Investigate."
-        )
-        if not DRY:
-            send_telegram(msg)
-        log(msg.replace("<b>", "").replace("</b>", ""))
-
-    # =========================
-    # First-run seed
-    # =========================
-    if not state.get("first_run_seeded"):
-        for j in all_jobs:
-            state["seen_job_ids"][j["_job_id"]] = now_iso()
-        state["first_run_seeded"] = True
-        save_state(state)
-        log(f"First-run seeded silently with {len(all_jobs)} jobs. No alerts sent.")
-        return 0
-
-    # =========================
-    # Dedupe + classify
-    # =========================
-    seen_ids = state["seen_job_ids"]
-    fresh = [j for j in all_jobs if j["_job_id"] not in seen_ids]
-    for j in fresh:
-        j["_lane"] = classify_lane(j["title"], lanes_cfg)
-    log(f"New (undeduped): {len(fresh)} jobs")
-
-    # =========================
-    # Group by company for cooldown
-    # =========================
-    by_company: dict[str, list[dict]] = {}
-    for j in fresh:
-        by_company.setdefault(j["company"], []).append(j)
-
-    instant_alerts: list[dict] = []
-    digest_items: list[dict] = []
-
-    for company_name, jobs_here in by_company.items():
-        # Priority filter — 'normal' priority companies skip weekend runs.
-        # Weekday check uses UTC (Actions is UTC anyway).
-        priority = ((jobs_here[0]["_watch"].get("priority") or "normal").lower())
-        is_weekend = datetime.now(timezone.utc).weekday() >= 5
-        if is_weekend and priority != "high":
-            for j in jobs_here:
-                digest_items.append(j)  # still mark seen; roll into digest
+    digest: list[tuple[str, dict]] = []
+    for company, jobs in new_by_company.items():
+        counts["new roles"] += len(jobs)
+        for j in jobs:
+            j["_lane"] = classify_lane(j["title"], lanes)
+        last = memory.alerted.get(company, "")
+        cooling = bool(last) and _days_between(last, today) < cooldown_days
+        hero = next((j for j in jobs if j["_lane"] in instant_lanes), None)
+        if hero is None or cooling or weekend:
+            digest += [(company, j) for j in jobs]
             continue
+        messages.append(format_instant(company, hero, hero["_lane"],
+                                       angle_for(hero["_lane"], hero["title"], config.get("angles") or {}),
+                                       config.get("prefix_instant", "BD TRIGGER"), len(jobs) - 1))
+        counts["instant alerts"] += 1
+        memory.alerted[company] = today
+        digest += [(company, j) for j in jobs if j is not hero]
+    if digest:
+        messages.append(format_digest(digest, config.get("prefix_digest", "BD DIGEST"), today))
+        counts["roles in digest"] += len(digest)
+    if blocked:
+        messages.append(format_blocked(blocked))
+    if gone_confirmed:
+        messages.append("<b>BD watcher: a careers page you confirmed has gone</b>\n"
+                        "Please check the Careers URL in the Sheet for: "
+                        + ", ".join(html.escape(n) for n in sorted(gone_confirmed)))
 
-        cooldown_active = within_cooldown(company_name, state, cooldown_days)
+    if not dry:
+        sheet.memory().replace_all(memory.records(today))
+    return dict(counts), messages
 
-        # Prefer to send an instant alert on the newest instant-lane role
-        # for the company. Everything else at that company folds into
-        # the "+N more" note or the digest.
-        instant_candidates = [j for j in jobs_here if j.get("_lane") in instant_lanes]
-        other_here = [j for j in jobs_here if j.get("_lane") not in instant_lanes]
 
-        if instant_candidates and not cooldown_active:
-            hero = instant_candidates[0]
-            hero["_extra_count"] = len(jobs_here) - 1  # everything else at this co
-            instant_alerts.append(hero)
-            # Remaining jobs at this company go into the digest silently.
-            for j in jobs_here:
-                if j is hero:
-                    continue
-                if j.get("_lane") in digest_lanes:
-                    digest_items.append(j)
-        else:
-            # Either no instant-lane role OR company is cooling down.
-            # Route everything into the digest.
-            for j in jobs_here:
-                if j.get("_lane") in digest_lanes or cooldown_active:
-                    digest_items.append(j)
-                # instant-lane roles hitting cooldown are dropped from
-                # THIS run but their ID is marked seen below so they
-                # don't come back tomorrow.
+def log_line(counts: dict) -> str:
+    """Counts only: the Actions log is public."""
+    order = ["companies", r.READ, r.FAILED, r.BLOCKED, r.GONE, r.NEEDS_CLAUDE, "companies seeded",
+             "roles open", "new roles", "instant alerts", "roles in digest"]
+    parts = [f"{counts[k]} {k}" for k in order if counts.get(k)]
+    if counts.get(r.NEEDS_CLAUDE):
+        avg = counts.get("claude page chars", 0) // counts[r.NEEDS_CLAUDE]
+        parts.append(f"pages waiting for the Claude step: average {avg} characters, "
+                     f"{counts.get('claude pages changed', 0)} changed since last check")
+    return "Watcher: " + (", ".join(parts) or "nothing to watch")
 
-    # =========================
-    # Send instant alerts
-    # =========================
-    for j in instant_alerts:
-        text = format_instant(
-            company=j["company"],
-            title=j["title"],
-            url=j["url"],
-            lane=j["_lane"],
-            posted=j.get("posted_at", ""),
-            angle=angle_for(j["_lane"], j["title"], angles_cfg),
-            prefix=prefix_instant,
-            extra_roles_count=j.get("_extra_count", 0),
-        )
-        if DRY:
-            log("--- DRY instant ---\n" + text)
-        else:
-            ok_send, err = send_telegram(text)
-            if not ok_send:
-                log(f"  Telegram send failed: {err}")
-                continue
-            time.sleep(0.5)  # polite spacing
-        state["last_instant_alert_by_company"][j["company"]] = now_iso()
 
-    # =========================
-    # Send digest (only at afternoon run — but we don't know which run
-    # this is; the workflow can decide. Here we send if any items).
-    # =========================
-    if digest_items:
-        date_str = datetime.now(timezone.utc).strftime("%Y-%m-%d")
-        digest_text = format_digest(digest_items, prefix_digest, date_str)
-        if DRY:
-            log("--- DRY digest ---\n" + digest_text)
-        else:
-            send_telegram(digest_text)
-
-    # =========================
-    # Mark everything fresh as seen (even dropped-for-cooldown items)
-    # =========================
-    for j in fresh:
-        seen_ids[j["_job_id"]] = now_iso()
-
-    save_state(state)
-    log(f"Done. instant={len(instant_alerts)} digest={len(digest_items)}")
+def main() -> int:
+    from sheet import open_sheet
+    sheet = open_sheet()
+    if sheet is None:
+        print("GOOGLE_SERVICE_ACCOUNT_JSON or SHEET_ID not set, watcher skipped")
+        return 0
+    config = load_config()
+    d.HOST_DELAY = float(config.get("request_delay_seconds", d.HOST_DELAY))
+    d.TIMEOUT = float(config.get("request_timeout_seconds", d.TIMEOUT))
+    dry = os.environ.get("BD_WATCHER_DRY_RUN") == "1"
+    now = datetime.now(timezone.utc)
+    counts, messages = run(sheet, config, now.strftime("%Y-%m-%d"), now.weekday() >= 5, dry)
+    print(log_line(counts))
+    if dry:
+        sheet.test_run().replace_all([{"Date": now.strftime("%Y-%m-%d %H:%M"), "Message": m} for m in messages])
+        print(f"Dry run: {len(messages)} message(s) written to the Sheet's Test run tab, nothing sent")
+        return 0
+    token, chat = os.environ.get("TELEGRAM_TOKEN", ""), os.environ.get("TELEGRAM_CHAT_ID", "")
+    if not (token and chat):
+        print("TELEGRAM_TOKEN or TELEGRAM_CHAT_ID not set, nothing sent")
+        return 0
+    from send_telegram import send_chunked
+    sent = 0
+    for m in messages:
+        try:
+            sent += send_chunked(token, chat, m)
+        except Exception as e:  # noqa: BLE001
+            print(f"Telegram send failed ({type(e).__name__})")
+    print(f"Sent {sent} Telegram message(s)")
     return 0
 
 
 if __name__ == "__main__":
-    sys.exit(run())
+    sys.exit(main())

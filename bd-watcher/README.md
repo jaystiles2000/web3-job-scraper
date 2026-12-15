@@ -51,7 +51,9 @@ The Sheet has an **About** tab explaining every column. In short:
 |---|---|
 | `sync_targets.py` | Fills an empty Clients or Targets tab from the backup secrets, once. Every run, adds current, mine and lapsed clients from the Clients tab to the Targets tab. Past clients are added by the daily feed when one of their roles reaches Jay. Closed clients are never added, and their Targets rows are set to "off", the only change it makes to existing rows. Fills the Sector column once from Jay's imported sectors tab. |
 | `discovery.py` | Finds each company's website, careers page and job platform, checks the page really belongs to the company, and saves it with a confidence level. |
-| `watch.py`, `core.py` | The watcher itself (being rebuilt to read from the Sheet). |
+| `watch.py` | Reads every "watching" row's careers page, remembers what it has seen, and alerts Jay to new roles. |
+| `readers.py` | How each kind of careers page is read, cheapest way first. |
+| `core.py` | Settings, role lanes and job ids. |
 | `config.yaml` | Cooldown, role lanes and message wording. |
 
 ## How discovery works
@@ -75,12 +77,39 @@ The Sheet has an **About** tab explaining every column. In short:
 
 Jay gets a Telegram summary listing the companies that need him.
 
+## How watching works
+
+1. Only rows with Status "watching" and Confidence high, medium or
+   "confirmed by Jay" are read.
+2. **Cheapest way first**: the platform's public job feed (Ashby,
+   Greenhouse, Lever, Workable and others), then the page's own job data
+   (Getro, RSS, JSON in the page). Pages that only list jobs as text need
+   the Claude step, which stays off until Jay approves its monthly cost.
+   Until then those pages are only measured (size and how often they change)
+   so the cost can be worked out.
+3. The first time a company is read, its current roles are remembered
+   silently. After that, only new roles are sent.
+4. New roles are sorted into lanes (engineering, legal and compliance,
+   BD and sales, ops, other). At most one instant alert per company per
+   week, the rest go into a digest. At weekends everything goes into the
+   digest.
+5. A page that shows a bot check is marked blocked and never bypassed. A
+   page that has gone is looked for again by discovery (or flagged to Jay
+   if he confirmed it himself).
+6. If more than a quarter of pages can't be read in one run, Jay gets a
+   warning.
+
+The watcher's memory (roles seen, last alert, page sizes) is kept in the
+Sheet's "Watcher memory" tab. Roles not seen for 180 days are forgotten.
+
 ## How it runs
 
 GitHub Actions, twice daily at 06:30 and 15:30 UTC, or by hand from
-Actions, BD Trigger Watcher, Run workflow. Tick "Dry run" to update the
-Sheet without sending anything to Telegram. The summary it would have
-sent goes to the Sheet's "Test run" tab instead.
+Actions, BD Trigger Watcher, Run workflow. Tick "Dry run" to send nothing
+to Telegram. Discovery still fills in the Sheet. Discovery's summary and
+the alerts the watcher would send go to the Sheet's "Test run" tab instead
+(roles posted in the last week count as new), and the watcher's memory is
+not changed.
 
 Discovery checks up to 50 companies a run, so a full first pass of about
 330 companies takes 3 to 4 days of scheduled runs, or less when run by

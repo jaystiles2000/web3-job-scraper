@@ -6,8 +6,10 @@ name: BD Trigger Watcher
 # because this repo and its Actions logs are public. The log shows counts
 # only and nothing is committed back to the repo.
 #
-# For now this keeps the Sheet's Targets tab up to date and finds each
-# company's careers page. Watching those pages for new roles comes next.
+# Each run: add new target companies to the Sheet, find careers pages for
+# new rows, then read every page marked "watching" and alert Jay to new
+# roles. Pages that need the Claude step are only measured until Jay
+# approves it.
 
 on:
   schedule:
@@ -16,7 +18,7 @@ on:
   workflow_dispatch:
     inputs:
       dry_run:
-        description: "Dry run: update the Sheet but send nothing to Telegram"
+        description: "Dry run: send nothing. Discovery still fills in the Sheet. The watcher writes what it would send to the Sheet's Test run tab"
         type: boolean
         default: false
 
@@ -63,3 +65,11 @@ jobs:
           TELEGRAM_TOKEN:   ${{ secrets.TELEGRAM_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
         run: python bd-watcher/discovery.py
+
+      - name: Watch careers pages
+        # Cheapest way first. New roles go to Telegram. Memory is kept in
+        # the Sheet. The log shows counts only.
+        env:
+          TELEGRAM_TOKEN:   ${{ secrets.TELEGRAM_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+        run: python bd-watcher/watch.py
