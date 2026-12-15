@@ -8,20 +8,62 @@ on). That usually means the board slug belongs to a different company
 with the same name, like Render the cloud host.
 
 Nothing is removed automatically. The report lists each flagged board
-with two sample job titles so Jay can decide.
+with two sample job titles, and the board's own company name and website
+where the board page shows them, so it is easy to see whose board it is.
 
 Usage:  python tools/audit_boards.py > board_audit.txt
 """
 
+import json
+import re
 import sys
 import time
 from pathlib import Path
+from urllib.parse import urlparse
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 import web3_job_scraper as w  # noqa: E402
 
 SAMPLE_ADS = 5
+
+
+BOARD_PAGE = {"greenhouse": "https://job-boards.greenhouse.io/{slug}",
+              "lever": "https://jobs.lever.co/{slug}",
+              "ashby": "https://jobs.ashbyhq.com/{slug}"}
+
+
+def board_owner(kind: str, slug: str) -> str:
+    """Best effort: the company name and website the board itself shows."""
+    name = site = ""
+    if kind == "greenhouse":
+        r = w.get(f"https://boards-api.greenhouse.io/v1/boards/{slug}")
+        try:
+            name = (r.json() or {}).get("name", "") if r is not None else ""
+        except ValueError:
+            pass
+    r = w.get(BOARD_PAGE[kind].format(slug=slug))
+    page = r.text if r is not None else ""
+    if kind == "ashby":
+        m = re.search(r'"publicWebsite"\s*:\s*("(?:[^"\\]|\\.)*")', page)
+        if m:
+            site = json.loads(m.group(1))
+        m = re.search(r'"organization"\s*:\s*\{[^{}]*?"name"\s*:\s*("(?:[^"\\]|\\.)*")', page)
+        if m and not name:
+            name = json.loads(m.group(1))
+    if not site:
+        # A logo or "home" link in the board header usually points at the company site.
+        for m in re.finditer(r'<a[^>]+href="(https?://[^"]+)"[^>]*>', page):
+            tag, host = m.group(0).lower(), urlparse(m.group(1)).netloc.lower()
+            if ("logo" in tag or "home" in tag) and not re.search(
+                    r"greenhouse|lever\.co|ashbyhq|linkedin|twitter|x\.com|facebook|instagram|youtube|glassdoor", host):
+                site = m.group(1)
+                break
+    if not name:
+        m = re.search(r"<title[^>]*>(.*?)</title>", page, re.S | re.I)
+        name = w.clean(m.group(1)) if m else ""
+    parts = [f"name '{name[:60]}'" if name else "", f"website {urlparse(site).netloc or site}" if site else ""]
+    return ", ".join(p for p in parts if p) or "board shows no name or website"
 
 
 def audit_board(kind: str, company: str, slug: str) -> dict:
@@ -58,6 +100,7 @@ def main() -> int:
         elif r["read"] == 0:
             unreadable.append(r)
         elif r["crypto_ads"] == 0:
+            r["owner"] = board_owner(kind, slug)
             flagged.append(r)
         else:
             ok.append(r)
@@ -69,7 +112,7 @@ def main() -> int:
 
     print(f"Board audit: {len(boards)} boards checked\n")
     print(f"FLAGGED, none of the first {SAMPLE_ADS} ads mention crypto ({len(flagged)}):")
-    print("\n".join(line(r) for r in flagged) or "  none")
+    print("\n".join(f"{line(r)}\n      board says: {r['owner']}" for r in flagged) or "  none")
     print(f"\nCould not read any ads ({len(unreadable)}):")
     print("\n".join(line(r) for r in unreadable) or "  none")
     print(f"\nNo jobs listed right now, possibly a dead or wrong slug ({len(empty)}):")

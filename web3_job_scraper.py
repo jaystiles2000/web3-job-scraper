@@ -2055,13 +2055,14 @@ CRYPTO_COMPANIES_GREENHOUSE = [
     ("OpenZeppelin",        "openzeppelin"),
     # Removed Dec 2026: ("Sonic SVM", "sonic") pointed at an unrelated
     # construction company (roles like "Plant Closeout Specialist").
-    ("Honeycomb Protocol",  "honeycomb"),
+    # Removed Dec 2026: ("Honeycomb Protocol", "honeycomb") is Honeycomb the
+    # software monitoring company (enterprise sales roles).
     ("Eclipse",             "eclipse"),
     ("Foundry Digital",     "foundry"),
     ("Dfinity",             "dfinity"),
     ("Figment",             "figment"),
     ("Flipside Crypto",     "flipside"),
-    ("Oasis",               "oasis"),
+    # Removed Dec 2026: ("Oasis", "oasis") is a physical therapy employer.
     ("Messari",             "messari"),
     ("Helium",              "helium"),
     ("Glow Wallet",         "glow"),
@@ -2087,13 +2088,13 @@ CRYPTO_COMPANIES_ASHBY = [
     ("Mysten Labs",         "mystenlabs"),
     ("Bastion",             "bastion"),
     ("Sardine",             "sardine"),
-    ("Method",              "method"),
+    # Removed Dec 2026: ("Method", "method") is a payments fintech.
     ("Walrus Foundation",   "walrus"),
     ("Solana Foundation",   "solana%20foundation"),
     ("Sui Foundation",      "sui%20foundation"),
     ("Chainalysis",         "chainalysis-careers"),
     ("Nomic Foundation",    "nomic.foundation"),
-    ("Crux",                "cruxclimate"),
+    # Removed Dec 2026: ("Crux", "cruxclimate") is a climate finance company.
     ("Monad Foundation",    "monad.foundation"),
     ("Tools for Humanity",  "tools%20for%20humanity"),
     ("Paradigm",            "paradigm"),
@@ -2130,12 +2131,13 @@ CRYPTO_COMPANIES_ASHBY = [
     ("Fleek",               "fleek"),
     ("Goldsky",             "goldsky"),
     ("MetaDAO",             "metadao"),
-    ("Phoenix / Ellipsis",  "phoenix"),
+    # Removed Dec 2026: ("Phoenix / Ellipsis", "phoenix") is a healthcare
+    # employer (roles like "Bilingual Nurse Practitioner").
     ("Rain.fi",             "rain"),
     ("Subspace Network",    "subspace"),
     ("Succinct Labs",       "succinct"),
     ("Foundation Devices",  "foundation"),
-    ("Dust Protocol",       "dust"),
+    # Removed Dec 2026: ("Dust Protocol", "dust") is Dust the AI company.
     ("Dusk Network",        "dusk"),
     ("Parity",              "parity"),
     ("Allium",              "allium"),
@@ -2176,7 +2178,7 @@ CRYPTO_COMPANIES_LEVER = [
     # (zeta.tech), not the Solana perps exchange.
     ("InfStones",       "infstones"),
     ("Maple Finance",   "maple-finance"),
-    ("Basis Markets",   "basis"),
+    # Removed Dec 2026: ("Basis Markets", "basis") is an advertising company.
     # --- Discovery pass May 2026
     ("Helius",                "helius"),
     ("Jupiter Aggregator",    "jup"),
@@ -3098,7 +3100,8 @@ JAY_CRYPTO_CONTEXT_RE = re.compile(
     re.IGNORECASE,
 )
 
-JAY_STRUGGLING_DAYS = 183        # about six months
+JAY_MAX_AGE_DAYS = 90            # Jay: roles posted over 3 months ago never show
+JAY_STRUGGLING_DAYS = 60         # roles open 2 to 3 months get the struggling flag
 JAY_REPOST_MIN_DAYS = 14         # ignore id changes within two weeks
 JAY_CHECKED_TTL_DAYS = 30        # re-read rejected ads after a month
 JAY_MAX_DESCRIPTION_FETCHES = 1500
@@ -3735,6 +3738,7 @@ def dedupe_jay_jobs(jobs: list[dict]) -> list[dict]:
         keep["_repost"] = any(m.get("_repost") for m in members)
         keep["_check_by_hand"] = all(m.get("_check_by_hand") for m in members)
         keep["_member_ids"] = sorted({i for m in members for i in _jay_ids(m)})
+        keep["_members"] = members
         out.append(keep)
     return out
 
@@ -3755,15 +3759,24 @@ def _days_between(a: str, b: str) -> int:
 
 
 def struggling_note(job: dict, today_iso: str) -> str:
-    """'' or a short plain-English reason the company may be struggling to hire."""
+    """'' or a short plain-English reason the company may be struggling to hire:
+    open 2 to 3 months (older roles aren't shown), or taken down and posted again."""
     posted = job.get("posted_at", "")
     age = _days_between(posted, today_iso) if posted else 0
+    since = ""
     if age >= JAY_STRUGGLING_DAYS:
         since = datetime.strptime(posted, "%Y-%m-%d").strftime("%b %Y")
-        return f"open since {since} ({age // 30} months)"
     if job.get("_repost"):
-        return "reposted"
+        return "reposted" + (f", first posted {since}" if since else "")
+    if since:
+        return f"open since {since} ({age // 30} months)"
     return ""
+
+
+def role_age_days(role: dict, today_iso: str) -> int:
+    """Days since the earliest posting date of any copy, 0 when unknown."""
+    posted = role.get("posted_at", "")
+    return _days_between(posted, today_iso) if posted else 0
 
 
 def jay_read_order(all_jobs: list[dict]) -> list[dict]:
@@ -3877,6 +3890,15 @@ def jay_select(all_jobs: list[dict], seen: dict, checked: dict, history: dict,
         if ats:
             history[role["_jid"]] = {"first_seen": history.get(role["_jid"], {}).get("first_seen", today_iso),
                                      "ats": ats}
+        # Jay: nothing posted over 3 months ago. Remember it as seen so it is
+        # never read or sent later. A repost is a fresh ad, so it still shows.
+        if role_age_days(role, today_iso) > JAY_MAX_AGE_DAYS and not role.get("_repost"):
+            for member in role.get("_members", []):
+                member["_too_old"] = role["posted_at"]
+            if not ignore_state:
+                for i in ids:
+                    seen.setdefault(i, today_iso)
+            continue
         role["_struggling"] = struggling_note(role, today_iso)
         selected.append(role)
     return selected
@@ -4389,6 +4411,9 @@ def _write_dry_run_report(all_jobs: list[dict], out_dir: Path, today_iso: str) -
                      f"{', '.join(extra)} | {job.get('url','')}")
     lines += ["", "All decisions:"]
     label = {True: "KEEP", False: "DROP", None: "LATER"}
+    report = [(False, f"posted {job['_too_old']}, older than 3 months", job)
+              if decision is True and job.get("_too_old") else (decision, reason, job)
+              for decision, reason, job in report]
     for decision, reason, job in sorted(report, key=lambda r: (str(r[0]), r[2].get("company", ""))):
         lines.append(f"  {label[decision]:5s} | {reason} | {job.get('title','')} | "
                      f"{job.get('company','') or '?'} | {job.get('source','')} | {job.get('url','')}")
