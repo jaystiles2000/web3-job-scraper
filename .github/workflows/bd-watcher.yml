@@ -2,18 +2,23 @@ name: BD Trigger Watcher
 
 # Twice daily, 07:30 and 16:30 UK time (cron runs on UTC).
 #
-# Everything about target companies and clients lives in Jay's private
-# Google Sheet, because this repo and its Actions logs are public. The log
-# shows counts only and nothing is committed back to the repo.
+# Everything about target companies and clients lives in Jay's private Google Sheet,
+# because this repo and its Actions logs are public. The log shows counts
+# only and nothing is committed back to the repo.
 #
-# For now this keeps the Sheet's watch list (Targets tab) up to date.
-# Finding careers pages and watching them for new roles come next.
+# For now this keeps the Sheet's Targets tab up to date and finds each
+# company's careers page. Watching those pages for new roles comes next.
 
 on:
   schedule:
     - cron: '30 6 * * *'
     - cron: '30 15 * * *'
   workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "Dry run: update the Sheet but send nothing to Telegram"
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -21,7 +26,11 @@ permissions:
 jobs:
   bd-watcher:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 120
+    env:
+      GOOGLE_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_SERVICE_ACCOUNT_JSON }}
+      SHEET_ID:                    ${{ secrets.SHEET_ID }}
+      BD_WATCHER_DRY_RUN:          ${{ inputs.dry_run && '1' || '0' }}
     steps:
       - uses: actions/checkout@v4
 
@@ -31,7 +40,9 @@ jobs:
           python-version: '3.11'
 
       - name: Install deps
-        run: pip install requests pyyaml gspread google-auth
+        run: |
+          pip install requests pyyaml beautifulsoup4 lxml feedparser playwright gspread google-auth
+          python -m playwright install --with-deps chromium
 
       - name: Sync the watch list to the Sheet
         # The Sheet is the master copy. The two list secrets are only a
@@ -40,8 +51,15 @@ jobs:
         # the Targets tab. Never changes rows already there. Skipped until
         # the Google secrets exist.
         env:
-          GOOGLE_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_SERVICE_ACCOUNT_JSON }}
-          SHEET_ID:                    ${{ secrets.SHEET_ID }}
-          PLEXUS_TARGETS:              ${{ secrets.PLEXUS_TARGETS }}
-          PLEXUS_CLIENTS:              ${{ secrets.PLEXUS_CLIENTS }}
+          PLEXUS_TARGETS: ${{ secrets.PLEXUS_TARGETS }}
+          PLEXUS_CLIENTS: ${{ secrets.PLEXUS_CLIENTS }}
         run: python bd-watcher/sync_targets.py
+
+      - name: Find careers pages
+        # New rows, plus a monthly recheck of rows with no careers page.
+        # Uncertain finds are flagged for Jay in Telegram, never guessed.
+        env:
+          GITHUB_TOKEN:     ${{ secrets.GITHUB_TOKEN }}
+          TELEGRAM_TOKEN:   ${{ secrets.TELEGRAM_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+        run: python bd-watcher/discovery.py

@@ -46,19 +46,21 @@ TAG_NEW = "NEW"
 
 # When the same company appears on several client lines, the most specific wins.
 _CLIENT_PRIORITY = {TAG_MY_CLIENT: 0, TAG_CLIENT: 1, TAG_PAST_CLIENT: 2, TAG_TARGET: 3}
-_SUFFIX_TAGS = {"": TAG_CLIENT, "mine": TAG_MY_CLIENT, "past": TAG_PAST_CLIENT, "lapsed": TAG_TARGET}
+# "closed" (Jay, 15 Dec 2026): a client that has shut down. Still PAST CLIENT.
+_SUFFIX_TAGS = {"": TAG_CLIENT, "mine": TAG_MY_CLIENT, "past": TAG_PAST_CLIENT, "lapsed": TAG_TARGET,
+                "closed": TAG_PAST_CLIENT}
 
 
 def parse_client_lines(text: str, key_fn=normalise_company) -> dict[str, str]:
     """PLEXUS_CLIENTS -> {company key: tag}. One company per line,
-    optionally followed by ', mine', ', past' or ', lapsed'."""
+    optionally followed by ', mine', ', past', ', lapsed' or ', closed'."""
     out: dict[str, str] = {}
     for raw in (text or "").splitlines():
         line = raw.strip()
         if not line:
             continue
         name, suffix = line, ""
-        m = re.match(r"^(.*?),\s*(mine|past|lapsed)\s*$", line, re.IGNORECASE)
+        m = re.match(r"^(.*?),\s*(mine|past|lapsed|closed)\s*$", line, re.IGNORECASE)
         if m:
             name, suffix = m.group(1), m.group(2).lower()
         key = key_fn(name)
@@ -217,7 +219,7 @@ def build_tagger(env=os.environ) -> tuple[Tagger, str]:
 def add_past_clients_to_watch_list(names: set[str]) -> None:
     """Jay, 15 Dec 2026: a past client joins the BD watcher's list the first
     time one of its roles reaches his Solana/Rust feed. Companies already on
-    the Sheet are skipped. Counts only in the log."""
+    the Sheet are skipped, and so are closed clients. Counts only in the log."""
     if not names:
         return
     try:
