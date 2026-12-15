@@ -1,10 +1,15 @@
-"""Fill the Sheet's Targets tab with one list of companies to watch:
-Jay's PLEXUS_TARGETS secret plus the old watcher list (companies.yaml).
+"""Fill the Sheet's Targets tab with one list of companies to watch
+(Jay, 15 Dec 2026):
 
-Old watcher companies that are on the client list are left out, so a
-client never becomes a target under a slightly different name. Rows
-already on the tab are never changed, and Jay's own edits stay.
+  1. every company in the PLEXUS_TARGETS secret
+  2. every current client in PLEXUS_CLIENTS (his own and colleagues'),
+     but not past clients (lines ending ", past")
+  3. the clients that were on the old watcher list (companies.yaml)
 
+Past clients join later, one at a time, when one of their roles reaches
+Jay's Solana/Rust feed (see send_telegram.py).
+
+Rows already on the tab are never changed, and Jay's own edits stay.
 Prints counts only: the repo and its logs are public.
 """
 from __future__ import annotations
@@ -19,9 +24,11 @@ sys.path.insert(0, str(HERE.parent))
 sys.path.insert(0, str(HERE))
 
 from company_names import exact_company_key, normalise_company  # noqa: E402
-from sheet import merge_targets, open_sheet  # noqa: E402
+from sheet import (SOURCE_CLIENTS, SOURCE_OLD_WATCHER_CLIENTS, SOURCE_TARGETS,  # noqa: E402
+                   merge_targets, open_sheet)
 
 _SUFFIX_RE = re.compile(r",\s*(mine|past|lapsed)\s*$", re.IGNORECASE)
+_PAST_RE = re.compile(r",\s*past\s*$", re.IGNORECASE)
 
 
 def client_checker(clients_text: str):
@@ -33,6 +40,13 @@ def client_checker(clients_text: str):
     return lambda name: normalise_company(name) in loose or exact_company_key(name) in exact
 
 
+def current_clients(clients_text: str) -> list[str]:
+    """Client names without their suffix, leaving out past clients."""
+    return [_SUFFIX_RE.sub("", line.strip()).strip()
+            for line in (clients_text or "").splitlines()
+            if line.strip() and not _PAST_RE.search(line)]
+
+
 def old_watcher_names(path: Path = HERE / "companies.yaml") -> list[str]:
     if not path.exists():
         return []
@@ -41,11 +55,16 @@ def old_watcher_names(path: Path = HERE / "companies.yaml") -> list[str]:
 
 
 def sync(sheet, env=os.environ) -> dict:
+    clients_text = env.get("PLEXUS_CLIENTS", "")
     targets = [line for line in env.get("PLEXUS_TARGETS", "").splitlines() if line.strip()]
+    is_client = client_checker(clients_text)
+    # The old watcher's other companies are all on the target list already.
+    old_clients = [n for n in old_watcher_names() if is_client(n)]
     return merge_targets(sheet, [
-        ("target list", targets, False),
-        ("old watcher list", old_watcher_names(), True),
-    ], is_client=client_checker(env.get("PLEXUS_CLIENTS", "")))
+        (SOURCE_TARGETS, targets),
+        (SOURCE_CLIENTS, current_clients(clients_text)),
+        (SOURCE_OLD_WATCHER_CLIENTS, old_clients),
+    ])
 
 
 def main() -> int:

@@ -106,6 +106,12 @@ The Plexus client list records each client as active or lapsed.
 
 Never exclude anyone automatically.
 
+**Which clients the BD watcher watches** (Jay, 15 Dec 2026):
+
+- Every current client, Jay's own and colleagues', plus the clients that were on the old watcher list.
+- Past clients are not all watched. A past client joins the watch list automatically the first time one of its roles reaches Jay's Solana/Rust feed.
+- Clients sit on the Sheet's Targets tab with a client Source, so they never get a TARGET tag in the feed.
+
 ## Data and safety
 
 - While the repo is public, never commit the client list, target list or any personal data. Read them from the Google Sheet using credentials held in secrets.

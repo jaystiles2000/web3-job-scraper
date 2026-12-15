@@ -22,31 +22,43 @@ def test_open_sheet_needs_both_secrets():
     assert sh.open_sheet({"GOOGLE_SERVICE_ACCOUNT_JSON": "{}"}) is None
 
 
-def test_merge_adds_once_and_leaves_clients_out():
+def test_merge_adds_once_and_counts_per_source():
     s = _sheet()
     counts = sh.merge_targets(s, [
-        ("target list", ["Nova", "Kite Trading"], False),
-        ("old watcher list", ["Nova Labs", "Bolt Labs", "Quill", "Quill"], True),
-    ], is_client=sync_targets.client_checker("Bolt\nQuill Finance, past"))
-    assert counts == {"added": 2, "already there": 2, "left out as clients": 2, "total": 2}
-    assert s.target_names() == ["Nova", "Kite Trading"]
-    assert [r["Source"] for r in s.targets().records()] == ["target list", "target list"]
+        ("target list", ["Nova", "Kite Trading"]),
+        ("client list", ["Nova Labs", "Bolt", "Bolt"]),
+    ])
+    assert counts == {"added from target list": 2, "added from client list": 1, "already there": 2, "total": 3}
+    assert [r["Source"] for r in s.targets().records()] == ["target list", "target list", "client list"]
     # Second run adds nothing and changes nothing.
-    again = sh.merge_targets(s, [("target list", ["Nova", "Kite Trading"], False)])
-    assert again["added"] == 0 and s.target_names() == ["Nova", "Kite Trading"]
+    again = sh.merge_targets(s, [("target list", ["Nova", "Kite Trading"])])
+    assert again["added from target list"] == 0 and len(s.targets().records()) == 3
 
 
-def test_targets_from_the_secret_are_never_left_out():
-    # A reviewed target that looks like a client ("Nova" vs client "Nova Labs") stays.
+def test_sync_adds_targets_current_clients_and_old_watcher_clients(monkeypatch):
     s = _sheet()
-    sh.merge_targets(s, [("target list", ["Nova"], False)],
-                     is_client=sync_targets.client_checker("Nova Labs"))
-    assert s.target_names() == ["Nova"]
+    monkeypatch.setattr(sync_targets, "old_watcher_names", lambda: ["Nova", "Quill", "Fern"])
+    counts = sync_targets.sync(s, {
+        "PLEXUS_TARGETS": "Nova\nKite\n",
+        "PLEXUS_CLIENTS": "Bolt\nMoss Labs, mine\nQuill, past\nWren, past\nFern, lapsed\n",
+    })
+    rows = {r["Company"]: r["Source"] for r in s.targets().records()}
+    assert rows == {"Nova": "target list", "Kite": "target list", "Bolt": "client list",
+                    "Moss Labs": "client list", "Fern": "client list",
+                    "Quill": "client (old watcher list)"}           # Wren: past, never in the feed
+    assert counts["total"] == 6
+    # Only target rows give the daily feed a TARGET tag.
+    assert s.target_names() == ["Nova", "Kite"]
+
+
+def test_current_clients_drops_suffixes_and_past():
+    text = "Bolt\nMoss Labs, mine\nQuill, PAST\n\nFern, lapsed"
+    assert sync_targets.current_clients(text) == ["Bolt", "Moss Labs", "Fern"]
 
 
 def test_about_tab_and_headers_created():
     book = FakeSpreadsheet()
-    sh.merge_targets(sh.Sheet(book), [("target list", ["Nova"], False)])
+    sh.merge_targets(sh.Sheet(book), [("target list", ["Nova"])])
     assert book.tabs["About"].cells[0] == ["How this Sheet works"]
     assert book.tabs["Targets"].cells[0] == sh.TARGET_COLUMNS
     about = " ".join(r[0] for r in sh.ABOUT_TEXT)
@@ -56,7 +68,7 @@ def test_about_tab_and_headers_created():
 def test_update_target_finds_row_by_name_and_respects_jay():
     book = FakeSpreadsheet()
     s = sh.Sheet(book)
-    sh.merge_targets(s, [("target list", ["Nova", "Kite"], False)])
+    sh.merge_targets(s, [("target list", ["Nova", "Kite"])])
     ws = book.tabs["Targets"]
     # Jay sorts the rows, adds a note, and confirms Kite himself.
     ws.cells[1], ws.cells[2] = ws.cells[2], ws.cells[1]

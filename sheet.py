@@ -8,7 +8,7 @@ names: callers log counts only.
 Tabs (created on first use, columns found by their header, so Jay can
 reorder or add columns):
   About           plain-English notes on how the Sheet works
-  Targets         one row per company to watch
+  Targets         one row per company to watch (targets and clients)
   Watcher memory  the watcher's notes to itself (don't edit)
 
 Needs two GitHub secrets: GOOGLE_SERVICE_ACCOUNT_JSON (the service
@@ -30,6 +30,14 @@ TARGET_COLUMNS = ["Company", "Source", "Website", "Careers URL", "Platform", "Ho
                   "Confidence", "Evidence", "Status", "Last checked", "Jay's notes"]
 MEMORY_COLUMNS = ["Company", "Kind", "Key", "Value", "Updated"]
 
+# Where a row came from (the Source column). Client rows are watched like
+# targets but never count as targets when the daily feed adds its tags.
+SOURCE_TARGETS = "target list"
+SOURCE_CLIENTS = "client list"
+SOURCE_OLD_WATCHER_CLIENTS = "client (old watcher list)"
+SOURCE_FEED_PAST_CLIENT = "past client in your feed"
+CLIENT_SOURCES = {SOURCE_CLIENTS, SOURCE_OLD_WATCHER_CLIENTS, SOURCE_FEED_PAST_CLIENT}
+
 # Columns only Jay writes. The watcher never changes them.
 JAY_ONLY_COLUMNS = {"Company", "Jay's notes"}
 CONFIRMED = "confirmed by Jay"
@@ -37,7 +45,8 @@ CONFIRMED = "confirmed by Jay"
 ABOUT_TEXT = [
     ["How this Sheet works"],
     [""],
-    ["Targets: one row per company the BD watcher looks after. Add a company by typing its name in a new row."],
+    ["Targets: one row per company the BD watcher looks after, targets and clients. Source says where it came from."],
+    ["Add a company by typing its name in a new row. Past clients are added when one of their roles reaches your feed."],
     ["The watcher finds its website and careers page by itself on its next run, and fills in the other columns."],
     ["Confidence: high or medium rows are watched. Uncertain rows are not watched until you check them."],
     ["To fix a row: correct the Careers URL (and Website if needed), then set Confidence to 'confirmed by Jay'."],
@@ -138,7 +147,9 @@ class Sheet:
         return Tab(self._worksheet(MEMORY_TAB, len(MEMORY_COLUMNS)), MEMORY_COLUMNS)
 
     def target_names(self) -> list[str]:
-        return [r["Company"].strip() for r in self.targets().records() if r.get("Company", "").strip()]
+        """Rows that are targets (not clients), for the daily feed's TARGET tag."""
+        return [r["Company"].strip() for r in self.targets().records()
+                if r.get("Company", "").strip() and r.get("Source", "").strip() not in CLIENT_SOURCES]
 
     def update_target(self, company: str, changes: dict) -> bool:
         """Write the watcher's findings for one company. Re-reads the tab
@@ -169,32 +180,31 @@ def open_sheet(env=os.environ) -> Sheet | None:
     return Sheet(client.open_by_key(sheet_id))
 
 
-def merge_targets(sheet: Sheet, sources: list[tuple[str, list[str], bool]],
-                  is_client=lambda name: False) -> dict:
+def merge_targets(sheet: Sheet, sources: list[tuple[str, list[str]]]) -> dict:
     """Add every company not already on the Targets tab. sources is a list
-    of (source label, names, leave out clients). For sources marked True,
-    names where is_client(name) is true are left out, so a client never
-    lands on the target list under a slightly different name. Existing rows
+    of (source label, names), added in that order. A company already there
+    (under the same or a very similar name) is skipped, and existing rows
     are never changed. Returns counts only."""
     sheet.about()
     tab = sheet.targets()
     have = {normalise_company(r.get("Company", "")) for r in tab.records()}
     have.discard("")
-    new, skipped, dupes = [], set(), 0
-    for label, names, leave_out_clients in sources:
+    new, dupes = [], 0
+    added: dict[str, int] = {}
+    for label, names in sources:
+        added.setdefault(label, 0)
         for raw in names:
             name = raw.strip()
             key = normalise_company(name)
             if not key:
                 continue
-            if key in have or key in skipped:
+            if key in have:
                 dupes += 1
-                continue
-            if leave_out_clients and is_client(name):
-                skipped.add(key)
                 continue
             have.add(key)
             new.append({"Company": name, "Source": label})
+            added[label] += 1
     tab.append(new)
-    return {"added": len(new), "already there": dupes, "left out as clients": len(skipped),
-            "total": len(have)}
+    counts = {f"added from {label}": n for label, n in added.items()}
+    counts.update({"already there": dupes, "total": len(have)})
+    return counts
