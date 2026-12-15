@@ -2058,7 +2058,7 @@ CRYPTO_COMPANIES_GREENHOUSE = [
     # Removed Dec 2026: ("Honeycomb Protocol", "honeycomb") is Honeycomb the
     # software monitoring company (enterprise sales roles).
     ("Eclipse",             "eclipse"),
-    ("Foundry Digital",     "foundry"),
+    # Removed Dec 2026: ("Foundry Digital", "foundry") is foundryco.com, a media company.
     ("Dfinity",             "dfinity"),
     ("Figment",             "figment"),
     ("Flipside Crypto",     "flipside"),
@@ -2121,14 +2121,14 @@ CRYPTO_COMPANIES_ASHBY = [
     # Removed Dec 2026: ("Render Network", "render") is Render the cloud
     # hosting company, not the Render Network DePIN project.
     ("Squads",              "squads"),
-    ("Switchboard",         "switchboard"),
+    # Removed Dec 2026: ("Switchboard", "switchboard") is switchboardhiring.com.
     ("Syndica",             "syndica"),
-    ("Light Protocol",      "light"),
-    ("Stacks Foundation",   "stacks"),
-    ("Aleph Zero",          "aleph"),
+    # Removed Dec 2026: ("Light Protocol", "light") is poweredbylight.com, finance software.
+    # Removed Dec 2026: ("Stacks Foundation", "stacks") is stacks.ai, accounting software.
+    # Removed Dec 2026: ("Aleph Zero", "aleph") is getaleph.com, finance software.
     ("Blockstream",         "blockstream"),
     ("Espresso Systems",    "espresso"),
-    ("Fleek",               "fleek"),
+    # Removed Dec 2026: ("Fleek", "fleek") is joinfleek.com, not the web3 Fleek.
     ("Goldsky",             "goldsky"),
     ("MetaDAO",             "metadao"),
     # Removed Dec 2026: ("Phoenix / Ellipsis", "phoenix") is a healthcare
@@ -2136,7 +2136,7 @@ CRYPTO_COMPANIES_ASHBY = [
     ("Rain.fi",             "rain"),
     ("Subspace Network",    "subspace"),
     ("Succinct Labs",       "succinct"),
-    ("Foundation Devices",  "foundation"),
+    # Removed Dec 2026: ("Foundation Devices", "foundation") is buildwithfoundation.com.
     # Removed Dec 2026: ("Dust Protocol", "dust") is Dust the AI company.
     ("Dusk Network",        "dusk"),
     ("Parity",              "parity"),
@@ -3817,13 +3817,28 @@ def tidy_jay_job(job: dict) -> None:
     - web3.career puts the location in the company ("Helius 📍 United States")
     - Ethereum Job Board glues the title onto the company
       ("Matter Labs Senior Software Engineer Production")
-    - some LinkedIn titles arrive with broken characters ("â€”" for a dash)"""
+    - some LinkedIn titles arrive with broken characters ("â€”" for a dash)
+    - web3.career titles lose "for" inside words ("Inmation" for "Information")"""
     title = job.get("title", "") or ""
     if re.search(r"â€|Ã.", title):
         try:
             job["title"] = title = title.encode("cp1252").decode("utf-8")
         except (UnicodeEncodeError, UnicodeDecodeError):
             pass
+    url = job.get("url", "") or ""
+    if "web3.career/" in url:
+        # web3.career's list drops the letters "for" from inside words
+        # ("Data Platm" for "Data Platform"). The link still has the real words.
+        slug_words = re.sub(r"[^a-z0-9]+", " ", urlparse(url).path.lower()).split()
+        fixes = {sw.replace("for", ""): sw for sw in slug_words if "for" in sw and sw.replace("for", "")}
+
+        def _repair(m):
+            word = m.group(0)
+            full = fixes.get(word.lower())
+            if not full or word.lower() in slug_words:
+                return word
+            return full.capitalize() if word[0].isupper() else full
+        job["title"] = title = re.sub(r"[A-Za-z]+", _repair, title)
     company = (job.get("company", "") or "").strip()
     if "📍" in company:
         company, _, place = company.partition("📍")

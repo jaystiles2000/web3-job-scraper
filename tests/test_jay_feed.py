@@ -479,3 +479,19 @@ def test_tidy_fixes_broken_characters_in_title():
     j = {"title": "Ingeniero de código Rust", "company": "Acme"}
     w.tidy_jay_job(j)
     assert j["title"] == "Ingeniero de código Rust"
+
+
+@pytest.mark.parametrize("title,url,expected", [
+    ("Data Platm Product Analytics Engineer",
+     "https://web3.career/data-platform-product-analytics-engineer-animocabrands/156852",
+     "Data Platform Product Analytics Engineer"),
+    ("100% Remote Inmation Security Lead",
+     "https://web3.career/100-remote-information-security-lead-neobank-phaxis/156813",
+     "100% Remote Information Security Lead"),
+    ("Senior Rust Engineer", "https://web3.career/senior-rust-engineer-helius/1", "Senior Rust Engineer"),
+    ("Data Platm Engineer", "https://cryptojobslist.com/jobs/data-platform-engineer", "Data Platm Engineer"),
+])
+def test_web3career_missing_for_repaired_from_link(title, url, expected):
+    j = {"title": title, "company": "Acme", "url": url}
+    w.tidy_jay_job(j)
+    assert j["title"] == expected
