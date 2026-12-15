@@ -1,6 +1,6 @@
 """Tagging at send time. Uses made-up company names only."""
 import send_telegram as st
-from company_names import normalise_company
+from company_names import exact_company_key, normalise_company
 
 CLIENTS = """Acme Labs
 Bolt Protocol, mine
@@ -12,11 +12,14 @@ Gale, past
 Gale, mine
 Hx
 IO.net
+Nova Labs
+Nova Systems, past
 """
 TARGETS = """Bolt
 Dune
 Kite Trading
 Echo
+Nova
 """
 
 
@@ -35,16 +38,40 @@ def test_tags():
     t = st.Tagger(CLIENTS, TARGETS)
     assert t.tag_for("ACME") == st.TAG_CLIENT
     assert t.tag_for("acme labs inc") == st.TAG_CLIENT
-    assert t.tag_for("Bolt") == st.TAG_MY_CLIENT          # in both: client wins
+    assert t.tag_for("Bolt") == st.TAG_TARGET             # exact target line beats "Bolt Protocol"
+    assert t.tag_for("Bolt Protocol") == st.TAG_MY_CLIENT
+    assert t.tag_for("Bolt Protocol, Inc.") == st.TAG_MY_CLIENT
     assert t.tag_for("Cobalt") == st.TAG_PAST_CLIENT
     assert t.tag_for("Dune") == st.TAG_TARGET             # lapsed client = target
-    assert t.tag_for("Echo") == st.TAG_CLIENT             # Echo.xyz, in both
+    assert t.tag_for("Echo") == st.TAG_CLIENT             # Echo.xyz and Echo: same exact name, client wins
     assert t.tag_for("Fern") == st.TAG_CLIENT
     assert t.tag_for("Gale") == st.TAG_MY_CLIENT          # several lines, most specific wins
     assert t.tag_for("Kite Trading") == st.TAG_TARGET
     assert t.tag_for("Kite") == st.TAG_NEW                # whole name only
     assert t.tag_for("Hxro") == st.TAG_NEW                # never "contains"
     assert t.tag_for("") == st.TAG_NEW
+
+
+def test_exact_company_key():
+    assert exact_company_key("Nova Labs") == "novalabs"
+    assert exact_company_key("Nova Labs, Inc.") == "novalabs"
+    assert exact_company_key("NOVA labs ltd") == "novalabs"
+    assert exact_company_key("Nova") == "nova"
+    assert exact_company_key("Echo.xyz") == "echo"
+    assert exact_company_key("The Nova Foundation") == "novafoundation"
+
+
+def test_exact_name_first():
+    # A current client "Nova Labs", a past client "Nova Systems" and a
+    # different company "Nova" on the target list. Each keeps its own tag.
+    t = st.Tagger(CLIENTS, TARGETS)
+    assert t.tag_for("Nova Labs") == st.TAG_CLIENT
+    assert t.tag_for("nova labs inc") == st.TAG_CLIENT
+    assert t.tag_for("Nova") == st.TAG_TARGET
+    assert t.tag_for("Nova Systems") == st.TAG_PAST_CLIENT
+    # No exact line: falls back to the loose match, where a client wins.
+    assert t.tag_for("Nova Protocol") == st.TAG_CLIENT
+    assert t.tag_for("Bolt Labs") == st.TAG_MY_CLIENT
 
 
 def test_no_secrets_means_everything_new():
