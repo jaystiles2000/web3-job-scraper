@@ -1,28 +1,27 @@
 name: BD Trigger Watcher
 
+# Twice daily, 07:30 and 16:30 UK time (cron runs on UTC).
+#
+# Everything about target companies and clients lives in Jay's private
+# Google Sheet, because this repo and its Actions logs are public. The log
+# shows counts only and nothing is committed back to the repo.
+#
+# For now this keeps the Sheet's watch list (Targets tab) up to date.
+# Finding careers pages and watching them for new roles come next.
+
 on:
   schedule:
-    # Twice daily, 07:30 and 16:30 UK time (BST = UTC+1, GMT = UTC).
-    # Cron runs on UTC — use 06:30 + 15:30 UTC so it lands at the
-    # intended UK-morning-then-afternoon slots year-round (yes there's
-    # a 1h drift during BST, which is fine for a BD alert).
     - cron: '30 6 * * *'
     - cron: '30 15 * * *'
   workflow_dispatch:
-    inputs:
-      mode:
-        description: "watch (default) or discover"
-        required: false
-        default: watch
-        type: choice
-        options: [watch, discover]
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   bd-watcher:
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
 
@@ -32,34 +31,17 @@ jobs:
           python-version: '3.11'
 
       - name: Install deps
-        run: pip install requests pyyaml
+        run: pip install requests pyyaml gspread google-auth
 
-      - name: Run BD watcher
-        working-directory: bd-watcher
+      - name: Sync the watch list to the Sheet
+        # The Sheet is the master copy. The two list secrets are only a
+        # backup, used to fill an empty Clients or Targets tab once. Every
+        # run adds current, mine and lapsed clients from the Clients tab to
+        # the Targets tab. Never changes rows already there. Skipped until
+        # the Google secrets exist.
         env:
-          TELEGRAM_TOKEN:    ${{ secrets.TELEGRAM_TOKEN }}
-          TELEGRAM_CHAT_ID:  ${{ secrets.TELEGRAM_CHAT_ID }}
-        run: |
-          MODE="${{ github.event.inputs.mode }}"
-          if [ -z "$MODE" ]; then MODE=watch; fi
-          echo "Running BD watcher in mode: $MODE"
-          if [ "$MODE" = "discover" ]; then
-            python discover.py
-          else
-            python watch.py
-          fi
-
-      - name: Commit state + companies back
-        # Persist state.json (dedupe + cooldown) and companies.yaml
-        # (ATS discovery fills in ats/ats_id fields). No-op if unchanged.
-        if: always()
-        run: |
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add bd-watcher/state.json bd-watcher/companies.yaml
-          if git diff --staged --quiet; then
-            echo "Nothing to commit"
-            exit 0
-          fi
-          git commit -m "BD watcher: update state / discovery [skip ci]"
-          git push
+          GOOGLE_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_SERVICE_ACCOUNT_JSON }}
+          SHEET_ID:                    ${{ secrets.SHEET_ID }}
+          PLEXUS_TARGETS:              ${{ secrets.PLEXUS_TARGETS }}
+          PLEXUS_CLIENTS:              ${{ secrets.PLEXUS_CLIENTS }}
+        run: python bd-watcher/sync_targets.py

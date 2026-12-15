@@ -98,7 +98,7 @@ These predate the 3-month rule. A "must stay" role posted more than 3 months ago
 
 ## Clients
 
-The Plexus client list records each client as active or lapsed.
+The Plexus client list records each client as active or lapsed. It lives on the Sheet's **Clients** tab, one row per client, with a Status of `current`, `mine` (Jay's own), `past` or `lapsed`. Jay changes a client's tag by changing its Status cell. A blank or unrecognised Status counts as current.
 
 - **Active client:** tag its roles CLIENT and add "check owner before contacting".
 - **Lapsed client:** treat it as a normal BD target.
@@ -106,9 +106,16 @@ The Plexus client list records each client as active or lapsed.
 
 Never exclude anyone automatically.
 
+**Which clients the BD watcher watches** (Jay, 15 Dec 2026):
+
+- Every current client, Jay's own and colleagues', plus lapsed clients (they count as targets) and the clients that were on the old watcher list.
+- Past clients are not all watched. A past client joins the watch list automatically the first time one of its roles reaches Jay's Solana/Rust feed.
+- Clients sit on the Sheet's Targets tab with a client Source, so they never get a TARGET tag in the feed.
+
 ## Data and safety
 
 - While the repo is public, never commit the client list, target list or any personal data. Read them from the Google Sheet using credentials held in secrets.
+- **The Sheet is the master copy** (Jay, 15 Dec 2026). Jay edits clients and targets there. The `PLEXUS_CLIENTS` and `PLEXUS_TARGETS` secrets are only a backup: they fill an empty tab once, and they are used for tags only when the Sheet can't be read, in which case Jay's digest says so. Never re-add from the secrets anything Jay has deleted in the Sheet.
 - No logged-in LinkedIn scraping. Don't bypass CAPTCHAs or bot checks. Flag those sites for Jay to check by hand.
 - This repo sends alerts only. Nothing here sends outreach to candidates or clients.
 - Keep request delays, timeouts and the failure-ratio warnings.

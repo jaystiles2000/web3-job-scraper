@@ -113,3 +113,57 @@ def test_main_prints_counts_only(tmp_path, monkeypatch, capsys):
     assert sent[1][0].endswith("/sendDocument") and b"CLIENT" in sent[1][1]
     # The committed file itself is untouched.
     assert "🏷" not in (tmp_path / "jobs_digest.txt").read_text()
+
+
+def _feed_with_sheet(tmp_path, monkeypatch, digest, post=None):
+    """Run main() with a fake Sheet. Returns the fake Sheet."""
+    import sys
+    from pathlib import Path
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    import sheet as sh
+    from fake_sheet import FakeSpreadsheet
+    fake = sh.Sheet(FakeSpreadsheet())
+    monkeypatch.setattr(sh, "open_sheet", lambda env=None: fake)
+    (tmp_path / "jobs_digest.txt").write_text(digest)
+    monkeypatch.setattr(st, "_post", post or (lambda url, data, ct: None))
+    monkeypatch.setattr(st.time, "sleep", lambda s: None)
+    monkeypatch.setenv("TELEGRAM_TOKEN", "t")
+    monkeypatch.setenv("TELEGRAM_CHAT_ID", "1")
+    monkeypatch.setenv("PLEXUS_CLIENTS", CLIENTS)
+    monkeypatch.setenv("PLEXUS_TARGETS", TARGETS)
+    st.main(tmp_path)
+    return fake
+
+
+def test_past_client_in_feed_joins_the_watch_list(tmp_path, monkeypatch, capsys):
+    digest = "Rust Engineer\n🏢 Cobalt Finance\n🔗 https://x\n\nSolana Dev\n🏢 Acme\n🔗 https://y\n"
+    fake = _feed_with_sheet(tmp_path, monkeypatch, digest)
+    rows = fake.targets().records()
+    assert [(r["Company"], r["Source"]) for r in rows] == [("Cobalt Finance", "past client in your feed")]
+    out = capsys.readouterr().out
+    assert "1 past client(s)" in out and "Cobalt" not in out
+    # Added once only, and it never becomes a TARGET in the feed.
+    st.main(tmp_path)
+    assert len(fake.targets().records()) == 1 and fake.target_names() == []
+
+
+def test_past_client_not_added_if_the_feed_was_not_sent(tmp_path, monkeypatch):
+    def fail(url, data, ct):
+        raise OSError("telegram down")
+    fake = _feed_with_sheet(tmp_path, monkeypatch, "Rust Engineer\n🏢 Cobalt Finance\n🔗 https://x\n", post=fail)
+    assert fake.targets().records() == []
+
+
+def test_digest_says_when_tags_came_from_the_backup(tmp_path, monkeypatch):
+    sent = []
+    post = lambda url, data, ct: sent.append(data.decode())  # noqa: E731
+    digest = "Rust Engineer\n🏢 Acme Labs\n🔗 https://x\n"
+    # Empty Sheet: the backup lists are used, and the digest says so.
+    fake = _feed_with_sheet(tmp_path, monkeypatch, digest, post=post)
+    assert "backup lists" in sent[0] and "CLIENT" in sent[0]
+    # Once the Sheet has its Clients and Targets rows, no note.
+    fake.seed_clients(CLIENTS)
+    fake.targets().append([{"Company": "Nova", "Source": "target list"}])
+    sent.clear()
+    st.main(tmp_path)
+    assert "backup lists" not in sent[0] and "CLIENT" in sent[0]

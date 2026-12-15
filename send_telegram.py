@@ -6,9 +6,12 @@ behaviour as before (split on blank lines, under Telegram's 4096-character
 limit, HTML formatting), plus:
 
   - Jay's digest gets a tag line under each company: CLIENT, MY CLIENT,
-    PAST CLIENT, TARGET or NEW. Tags come from the PLEXUS_CLIENTS and
-    PLEXUS_TARGETS secrets and are added here, at send time, so they
-    never appear in the committed digest files or in the Actions log.
+    PAST CLIENT, TARGET or NEW. Tags come from Jay's Google Sheet (the
+    Clients and Targets tabs), which is the master copy. The
+    PLEXUS_CLIENTS and PLEXUS_TARGETS secrets are only a backup for days
+    the Sheet can't be read, and the digest then says so. Tags are added
+    here, at send time, so they never appear in the committed digest
+    files or in the Actions log.
   - If a one-off backlog file (backlog_<profile>.txt) exists, it is sent
     as an attachment after the digest message.
 
@@ -78,11 +81,15 @@ class Tagger:
     Foundation, Protocol and so on ignored too). In either pass a company
     on both lists counts as a client."""
 
-    def __init__(self, clients_text: str = "", targets_text: str = ""):
+    def __init__(self, clients_text: str = "", targets_text: str = "", sheet_targets=()):
+        # Names from the Sheet's Targets tab only join the loose pass, where
+        # a client always wins. Only the reviewed PLEXUS_TARGETS lines can
+        # beat a client line with a slightly different name.
         self.clients = parse_client_lines(clients_text)
-        self.targets = parse_target_lines(targets_text)
+        self.targets = parse_target_lines(targets_text) | parse_target_lines("\n".join(sheet_targets))
         self.exact_clients = parse_client_lines(clients_text, exact_company_key)
         self.exact_targets = parse_target_lines(targets_text, exact_company_key)
+        self.last_names: dict[str, set[str]] = {}    # tag -> companies, from the last tag_digest call
 
     @staticmethod
     def _lookup(key: str, clients: dict[str, str], targets: set[str]) -> str | None:
@@ -102,6 +109,7 @@ class Tagger:
     def tag_digest(self, body: str, prefix: str = "🏷 ") -> tuple[str, dict]:
         """Insert a tag line after every company line. Returns (text, counts)."""
         counts: dict[str, int] = {}
+        self.last_names = {}
         out: list[str] = []
         for line in body.split("\n"):
             out.append(line)
@@ -111,6 +119,7 @@ class Tagger:
                 company = company.replace("&amp;", "&").strip()
                 tag = self.tag_for(company)
                 counts[tag] = counts.get(tag, 0) + 1
+                self.last_names.setdefault(tag, set()).add(company)
                 out.append(f"{prefix}{tag}")
         return "\n".join(out), counts
 
@@ -172,13 +181,64 @@ def prepare(name: str, body: str, tagger: Tagger) -> tuple[str, dict]:
     return body, {}
 
 
+BACKUP_NOTE = ("Note: today's tags come from the backup lists because the Sheet couldn't be read. "
+               "Recent edits in the Sheet may be missing.")
+
+
+def build_tagger(env=os.environ) -> tuple[Tagger, str]:
+    """(Tagger, note). The Sheet wins: its Clients tab and the target rows
+    on its Targets tab. The PLEXUS_CLIENTS and PLEXUS_TARGETS secrets are
+    used only for a list the Sheet can't give (not set up, unreachable or
+    an empty tab), and then the note says so. Never stops the digest."""
+    clients_text, targets_text = env.get("PLEXUS_CLIENTS", ""), env.get("PLEXUS_TARGETS", "")
+    from_sheet = []
+    try:
+        from sheet import open_sheet
+        sheet = open_sheet(env)
+        if sheet is not None:
+            lines = sheet.client_lines()
+            if lines:
+                clients_text = "\n".join(lines)
+                from_sheet.append("clients")
+            names = sheet.target_names()
+            if names:
+                targets_text = "\n".join(names)
+                from_sheet.append("targets")
+    except Exception as e:  # never stop the digest over the Sheet
+        print(f"Sheet not reachable ({type(e).__name__})")
+    tagger = Tagger(clients_text, targets_text)
+    where = {"clients": "the Sheet" if "clients" in from_sheet else "the backup list",
+             "targets": "the Sheet" if "targets" in from_sheet else "the backup list"}
+    print(f"Tag lists loaded: {len(tagger.clients)} client names from {where['clients']}, "
+          f"{len(tagger.targets)} target names from {where['targets']}")
+    return tagger, ("" if len(from_sheet) == 2 else BACKUP_NOTE)
+
+
+def add_past_clients_to_watch_list(names: set[str]) -> None:
+    """Jay, 15 Dec 2026: a past client joins the BD watcher's list the first
+    time one of its roles reaches his Solana/Rust feed. Companies already on
+    the Sheet are skipped. Counts only in the log."""
+    if not names:
+        return
+    try:
+        from sheet import SOURCE_FEED_PAST_CLIENT, merge_targets, open_sheet
+        sheet = open_sheet()
+        if sheet is None:
+            return
+        counts = merge_targets(sheet, [(SOURCE_FEED_PAST_CLIENT, sorted(names))])
+        print(f"Watch list: {counts[f'added from {SOURCE_FEED_PAST_CLIENT}']} past client(s) "
+              f"from today's feed added to the Sheet")
+    except Exception as e:  # never stop the digest over the Sheet
+        print(f"Sheet not reachable ({type(e).__name__}), past clients not added")
+
+
 def main(folder: Path = Path(".")) -> int:
     token = os.environ.get("TELEGRAM_TOKEN", "")
     if not token:
         print("TELEGRAM_TOKEN not set, nothing sent")
         return 0
-    tagger = Tagger(os.environ.get("PLEXUS_CLIENTS", ""), os.environ.get("PLEXUS_TARGETS", ""))
-    print(f"Tag lists loaded: {len(tagger.clients)} client names, {len(tagger.targets)} target names")
+    tagger, note = build_tagger()
+    past_clients: set[str] = set()
     for name, label, digest_file, chat_env in PROFILES:
         chat_id = os.environ.get(chat_env, "").strip()
         if not chat_id:
@@ -191,17 +251,25 @@ def main(folder: Path = Path(".")) -> int:
         body = path.read_text(encoding="utf-8").strip()
         try:
             text, counts = prepare(name, body, tagger)
+            if note and name in TAGGED_PROFILES:
+                text = f"{note}\n\n{text}"
+            shown = tagger.last_names.get(TAG_PAST_CLIENT, set()) if name == "jay" else set()
             sent = send_chunked(token, chat_id, text)
+            if sent:
+                past_clients |= shown
             print(f"  {label}: sent in {sent} message(s)" if sent else f"  {label}: nothing to send")
             if counts:
                 print("    tags: " + ", ".join(f"{n} {t.split(' (')[0]}" for t, n in sorted(counts.items())))
             backlog = folder / f"backlog_{name}.txt"
             if backlog.exists():
                 content, _ = prepare(name, backlog.read_text(encoding="utf-8"), tagger)
+                shown = tagger.last_names.get(TAG_PAST_CLIENT, set()) if name == "jay" else set()
                 send_document(token, chat_id, f"{name}_backlog.txt", content)
+                past_clients |= shown
                 print(f"  {label}: backlog file sent")
         except Exception as e:  # keep going for the other profiles
             print(f"  {label}: SEND FAILED: {type(e).__name__}")
+    add_past_clients_to_watch_list(past_clients)
     return 0
 
 
