@@ -112,7 +112,8 @@ Never exclude anyone automatically.
 - Every current client, Jay's own and colleagues', plus lapsed clients (they count as targets) and the clients that were on the old watcher list.
 - Past clients are not all watched. A past client joins the watch list automatically the first time one of its roles reaches Jay's Solana/Rust feed.
 - Clients sit on the Sheet's Targets tab with a client Source, so they never get a TARGET tag in the feed.
-- The watcher checks every new role with the same Solana or Rust rule as Jay's feed, reading the full ad, so big clients only alert on roles that match. Each alert carries its CLIENT, PAST CLIENT or TARGET tag.
+- The watcher checks every new role with the same Solana or Rust rule as Jay's feed, reading the full ad, so big clients only alert on roles that match. Each alert carries its CLIENT, MY CLIENT, PAST CLIENT or TARGET tag.
+- An ad the watcher can't read is tried on three runs. After that, a role at a MY CLIENT, PAST CLIENT or TARGET company is sent once, marked "Couldn't read the ad, check by hand", with its title and link. A CLIENT (colleague's) role is dropped.
 
 **Sector** (Jay, 15 Dec 2026): the Clients and Targets tabs have a Sector column, which is Jay's. It was filled once from his `Company_Sectors.csv`, imported into the Sheet as a tab, by exact name only. No match stays blank for Jay to fill. Never commit that file, and never write to the column again.
 

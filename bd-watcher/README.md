@@ -93,10 +93,13 @@ Jay gets a Telegram summary listing the companies that need him.
    Rust check as Jay's job feed, reading the full ad. Roles that don't
    match are remembered and never sent, so big clients only alert on
    matching roles. If the ad can't be read, it is tried again on the next
-   two runs, then dropped.
+   two runs. After that, a role at Jay's own client, a past client or a
+   target is sent once, marked "Couldn't read the ad, check by hand", with
+   its title and link. A colleague's client's role is dropped. A run that
+   uses up its read budget doesn't count as a try.
 5. Each alert carries its tag: CLIENT (check owner before contacting), MY
-   CLIENT, PAST CLIENT or TARGET. Tags appear in Telegram only, never in
-   the log.
+   CLIENT, PAST CLIENT or TARGET. Tags come from the Sheet's Clients and
+   Targets tabs. They appear in Telegram only, never in the log.
 6. New roles are sorted into lanes (engineering, legal and compliance,
    BD and sales, ops, other). At most one instant alert per company per
    week, the rest go into a digest. At weekends everything goes into the
@@ -117,7 +120,8 @@ Actions, BD Trigger Watcher, Run workflow. Tick "Dry run" to send nothing
 to Telegram. Discovery still fills in the Sheet. Discovery's summary and
 the alerts the watcher would send go to the Sheet's "Test run" tab instead
 (roles posted in the last week count as new), and the watcher's memory is
-not changed.
+not changed. A test run can't wait for later runs, so ads it can't read
+show up straight away, marked "Couldn't read the ad, check by hand".
 
 Discovery checks up to 50 companies a run, so a full first pass of about
 330 companies takes 3 to 4 days of scheduled runs, or less when run by

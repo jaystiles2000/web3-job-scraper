@@ -283,6 +283,60 @@ def test_unreadable_ads_are_retried_twice_then_dropped(monkeypatch):
     assert [c.get("roles dropped (ad unreadable)", 0) for c in seen] == [0, 0, 1, 0]
 
 
+FOUR = [row(c, f"https://jobs.ashbyhq.com/{c.lower()}", platform="Ashby") for c in ("Moss", "Wren", "Pine", "Bolt")]
+FOUR_TAGS = watch.st.Tagger("Moss, mine\nWren, past\nBolt", "Pine")   # MY CLIENT, PAST CLIENT, TARGET, CLIENT
+
+
+def test_unreadable_ads_go_to_jay_once_for_his_own_past_clients_and_targets(monkeypatch):
+    s = _sheet(FOUR)
+    boards = {c: [("1", "Rust Engineer", "")] for c in ("Moss", "Wren", "Pine", "Bolt")}
+    _board(monkeypatch, boards)
+    watch.run(s, CONFIG, TODAY, weekend=False, dry=False, tagger=FOUR_TAGS)
+    for c in boards:
+        boards[c].append(("2", "Protocol Engineer (unreadable)", ""))
+    runs = [watch.run(s, CONFIG, f"2026-12-{d}", weekend=False, dry=False, tagger=FOUR_TAGS) for d in (16, 17, 18, 19)]
+    # Tried on three runs. On the third, sent for three companies and dropped for the colleague's client.
+    assert [c.get("roles to check again", 0) for c, _ in runs] == [4, 4, 0, 0]
+    assert [c.get("roles sent to check by hand", 0) for c, _ in runs] == [0, 0, 3, 0]
+    assert [c.get("roles dropped (ad unreadable)", 0) for c, _ in runs] == [0, 0, 1, 0]
+    text = "\n".join(runs[2][1])
+    assert text.count("Couldn't read the ad, check by hand") == 3
+    for company in ("Moss", "Wren", "Pine"):
+        assert f"{company}: Protocol Engineer (unreadable)" in text or f"BD TRIGGER: {company}" in text
+    assert "Bolt" not in text and "https://x/2" in text
+    assert runs[3][1] == []                                    # sent once only
+
+
+def test_a_used_up_read_budget_is_not_a_try(monkeypatch):
+    s = _sheet(FOUR[2:3])
+    boards = {"Pine": [("1", "Rust Engineer", "")]}
+    budget = {"left": 0}
+    def rule(company, job):
+        if "unreadable" not in job["title"]:
+            return _title_rule(company, job)
+        if budget["left"] <= 0:
+            return watch.LATER
+        return None
+    _board(monkeypatch, boards, rule=rule)
+    watch.run(s, CONFIG, TODAY, weekend=False, dry=False, tagger=FOUR_TAGS)
+    boards["Pine"].append(("2", "Engineer (unreadable)", ""))
+    for d in (16, 17, 18, 19):                                 # budget gone on four runs: still waiting
+        counts, msgs = watch.run(s, CONFIG, f"2026-12-{d}", weekend=False, dry=False, tagger=FOUR_TAGS)
+        assert counts["roles to check again"] == 1 and msgs == []
+    budget["left"] = 1
+    sent = [watch.run(s, CONFIG, f"2026-12-2{d}", weekend=False, dry=False, tagger=FOUR_TAGS)[0] for d in (0, 1, 2)]
+    assert [c.get("roles sent to check by hand", 0) for c in sent] == [0, 0, 1]
+
+
+def test_test_run_shows_unreadable_ads_straight_away(monkeypatch):
+    s = _sheet(FOUR[:1])
+    _board(monkeypatch, {"Moss": [("1", "Engineer (unreadable)", "2026-12-14")]})
+    counts, msgs = watch.run(s, CONFIG, TODAY, weekend=False, dry=True, tagger=FOUR_TAGS)
+    assert counts["roles sent to check by hand"] == 1
+    assert "Couldn't read the ad, check by hand" in msgs[0] and "MY CLIENT" in msgs[0]
+    assert s.memory().records() == []                          # a test run changes nothing
+
+
 def test_alerts_carry_the_client_or_target_tag(monkeypatch):
     s = _sheet(ROWS[:2])
     boards = {"Nova": [("1", "Rust Engineer", "")], "Kite": [("5", "Solana Engineer", "")]}

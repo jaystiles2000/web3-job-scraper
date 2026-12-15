@@ -7,10 +7,15 @@ discovery.
   2. Reads each careers page the cheapest way first (see readers.py).
   3. The first time a company is read, its current roles are remembered
      silently, so Jay is only told about roles that appear after that.
-  4. New roles are sorted into lanes. At most one instant alert per
+  4. Each new role must pass Jay's Solana or Rust rule (the same as his
+     job feed), reading the full ad. An ad that can't be read is tried on
+     the next two runs. After that, a role at Jay's own client, a past
+     client or a target is sent once, marked "Couldn't read the ad, check
+     by hand". A colleague's client's role is dropped (Jay, 15 Dec 2026).
+  5. New roles are sorted into lanes. At most one instant alert per
      company per cooldown period. The rest go into a digest. At weekends
      everything goes into the digest.
-  5. Memory (roles seen, last alert, page fingerprints) is kept in the
+  6. Memory (roles seen, last alert, page fingerprints) is kept in the
      Sheet's "Watcher memory" tab, not in this public repo.
 
 The log prints counts only, never company names. With BD_WATCHER_DRY_RUN=1
@@ -40,6 +45,11 @@ from core import angle_for, classify_lane, load_config, stable_job_id  # noqa: E
 FORGET_AFTER_DAYS = 180      # roles not seen for this long are forgotten
 TEST_RUN_NEW_DAYS = 7        # dry run: roles posted this recently count as new
 UNDECIDED_RETRIES = 2        # an ad that can't be read is tried on this many more runs
+LATER = "later"              # the run's read budget was used up: not counted as a try
+CHECK_BY_HAND = "Couldn't read the ad, check by hand"
+# Jay, 15 Dec 2026: a new role at these companies is worth knowing about
+# even when its ad can't be read. A colleague's client's role is dropped.
+CHECK_BY_HAND_TAGS = {st.TAG_MY_CLIENT, st.TAG_PAST_CLIENT, st.TAG_TARGET}
 WATCHABLE = {"high", "medium", d.CONFIRMED}
 
 
@@ -113,16 +123,19 @@ class Memory:
         return out
 
 
-def matches_jay(company: str, job: dict) -> bool | None:
+def matches_jay(company: str, job: dict) -> bool | None | str:
     """Jay's feed rule (CLAUDE.md): the title or full ad mentions Solana,
     Rust (whole word) or the Anchor framework. A watched company counts as
-    crypto. None means the ad could not be read this time."""
+    crypto. None means the ad could not be read this time. LATER means the
+    run's read budget ran out before this ad, so it doesn't count as a try."""
     item = {"title": job["title"], "company": company, "url": job["url"], "source": w.WATCHER_SOURCE,
             "location": job.get("location", ""), "posted_at": job.get("posted_at", "")}
     if job.get("apply_url"):
         item["apply_url"] = job["apply_url"]
     with r.quiet():
-        decision, _ = w.jay_evaluate(item)
+        decision, reason = w.jay_evaluate(item)
+    if decision is None and "budget" in reason:
+        return LATER
     return decision
 
 
@@ -139,8 +152,10 @@ def watchable(row: dict) -> bool:
 def format_instant(company: str, tag: str, job: dict, lane: str, angle: str, prefix: str, extra: int) -> str:
     lines = [f"<b>{html.escape(prefix)}: {html.escape(company)}</b>",
              f"🏷 {html.escape(tag)}",
-             f"Role: {html.escape(job['title'])}",
-             f"Lane: {lane.replace('_', ' ')}"]
+             f"Role: {html.escape(job['title'])}"]
+    if job.get("_unread"):
+        lines.append(f"⚠️ {CHECK_BY_HAND}")
+    lines += [f"Lane: {lane.replace('_', ' ')}"]
     if job.get("posted_at"):
         lines.append(f"Posted: {job['posted_at']}")
     lines.append(f"Link: {html.escape(job['url'])}")
@@ -153,8 +168,9 @@ def format_instant(company: str, tag: str, job: dict, lane: str, angle: str, pre
 def format_digest(items: list[tuple[str, dict]], prefix: str, today: str, tagger) -> str:
     lines = [f"<b>{html.escape(prefix)} {today}</b>"]
     for company, job in items:
+        unread = f"\n⚠️ {CHECK_BY_HAND}" if job.get("_unread") else ""
         lines.append(f"{html.escape(company)}: {html.escape(job['title'])}\n"
-                     f"🏷 {html.escape(tagger.tag_for(company))}\n{html.escape(job['url'])}")
+                     f"🏷 {html.escape(tagger.tag_for(company))}{unread}\n{html.escape(job['url'])}")
     return "\n\n".join(lines)
 
 
@@ -219,14 +235,24 @@ def run(sheet, config: dict, today: str, weekend: bool, dry: bool, tagger=None) 
             for i in to_check:
                 decision = matches_jay(company, by_id[i])
                 counts["roles checked"] += 1
+                if decision == LATER:
+                    memory.undecided.setdefault((company, i), 0)
+                    counts["roles to check again"] += 1
+                    continue
                 if decision is None:
                     tries = memory.undecided.get((company, i), 0) + 1
-                    if tries > UNDECIDED_RETRIES:
-                        memory.undecided.pop((company, i), None)
-                        counts["roles dropped (ad unreadable)"] += 1
-                    else:
+                    # A test run can't wait for the next runs, so it shows the result now.
+                    if tries <= UNDECIDED_RETRIES and not dry:
                         memory.undecided[(company, i)] = tries
                         counts["roles to check again"] += 1
+                        continue
+                    memory.undecided.pop((company, i), None)
+                    if tagger.tag_for(company) in CHECK_BY_HAND_TAGS:
+                        by_id[i]["_unread"] = True
+                        new.append(by_id[i])
+                        counts["roles sent to check by hand"] += 1
+                    else:
+                        counts["roles dropped (ad unreadable)"] += 1
                     continue
                 memory.undecided.pop((company, i), None)
                 if decision:
@@ -276,7 +302,8 @@ def run(sheet, config: dict, today: str, weekend: bool, dry: bool, tagger=None) 
 def log_line(counts: dict) -> str:
     """Counts only: the Actions log is public."""
     order = ["companies", r.READ, r.FAILED, r.BLOCKED, r.GONE, r.NEEDS_CLAUDE, "companies seeded",
-             "roles open", "roles checked", "roles to check again", "roles dropped (ad unreadable)",
+             "roles open", "roles checked", "roles to check again", "roles sent to check by hand",
+             "roles dropped (ad unreadable)",
              "new roles", "instant alerts", "roles in digest"]
     parts = [f"{counts[k]} {k}" for k in order if counts.get(k)]
     if counts.get(r.NEEDS_CLAUDE):
@@ -297,9 +324,11 @@ def main() -> int:
     d.TIMEOUT = float(config.get("request_timeout_seconds", d.TIMEOUT))
     dry = os.environ.get("BD_WATCHER_DRY_RUN") == "1"
     now = datetime.now(timezone.utc)
-    tagger = st.Tagger(os.environ.get("PLEXUS_CLIENTS", ""), os.environ.get("PLEXUS_TARGETS", ""),
-                       sheet.target_names())
+    # Tags come from the Sheet. The list secrets are only the backup.
+    tagger, note = st.build_tagger()
     counts, messages = run(sheet, config, now.strftime("%Y-%m-%d"), now.weekday() >= 5, dry, tagger)
+    if note and messages:
+        messages[0] = f"{note}\n\n{messages[0]}"
     print(log_line(counts))
     if dry:
         sheet.test_run().replace_all([{"Date": now.strftime("%Y-%m-%d %H:%M"), "Message": m} for m in messages])
