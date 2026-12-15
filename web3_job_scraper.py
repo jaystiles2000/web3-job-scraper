@@ -2170,7 +2170,8 @@ CRYPTO_COMPANIES_ASHBY = [
 
 # Lever-hosted careers boards. JSON API is public + simple.
 CRYPTO_COMPANIES_LEVER = [
-    ("Ethena Labs",     "ethena"),
+    # Removed Dec 2026: ("Ethena Labs", "ethena") is goethena.com, not
+    # Ethena Labs the stablecoin issuer.
     ("Jito",            "jito"),
     ("MoonPay",         "moonpay"),
     ("Renegade",        "renegade"),

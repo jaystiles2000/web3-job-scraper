@@ -25,7 +25,7 @@ import urllib.request
 import uuid
 from pathlib import Path
 
-from company_names import normalise_company
+from company_names import exact_company_key, normalise_company
 
 # (profile name, display label, digest file, env var holding the chat id)
 PROFILES = [
@@ -46,8 +46,8 @@ _CLIENT_PRIORITY = {TAG_MY_CLIENT: 0, TAG_CLIENT: 1, TAG_PAST_CLIENT: 2, TAG_TAR
 _SUFFIX_TAGS = {"": TAG_CLIENT, "mine": TAG_MY_CLIENT, "past": TAG_PAST_CLIENT, "lapsed": TAG_TARGET}
 
 
-def parse_client_lines(text: str) -> dict[str, str]:
-    """PLEXUS_CLIENTS -> {normalised company: tag}. One company per line,
+def parse_client_lines(text: str, key_fn=normalise_company) -> dict[str, str]:
+    """PLEXUS_CLIENTS -> {company key: tag}. One company per line,
     optionally followed by ', mine', ', past' or ', lapsed'."""
     out: dict[str, str] = {}
     for raw in (text or "").splitlines():
@@ -58,7 +58,7 @@ def parse_client_lines(text: str) -> dict[str, str]:
         m = re.match(r"^(.*?),\s*(mine|past|lapsed)\s*$", line, re.IGNORECASE)
         if m:
             name, suffix = m.group(1), m.group(2).lower()
-        key = normalise_company(name)
+        key = key_fn(name)
         if not key:
             continue
         tag = _SUFFIX_TAGS[suffix]
@@ -67,25 +67,37 @@ def parse_client_lines(text: str) -> dict[str, str]:
     return out
 
 
-def parse_target_lines(text: str) -> set[str]:
-    return {normalise_company(l) for l in (text or "").splitlines() if normalise_company(l)}
+def parse_target_lines(text: str, key_fn=normalise_company) -> set[str]:
+    return {key_fn(l) for l in (text or "").splitlines() if key_fn(l)}
 
 
 class Tagger:
+    """Two passes. First the exact name (only Inc, Ltd, LLC and Limited
+    ignored), so "Phoenix Labs" and "Phoenix" on different lists keep their
+    own tags. Only if no line matches exactly, the loose name (Labs,
+    Foundation, Protocol and so on ignored too). In either pass a company
+    on both lists counts as a client."""
+
     def __init__(self, clients_text: str = "", targets_text: str = ""):
         self.clients = parse_client_lines(clients_text)
         self.targets = parse_target_lines(targets_text)
+        self.exact_clients = parse_client_lines(clients_text, exact_company_key)
+        self.exact_targets = parse_target_lines(targets_text, exact_company_key)
+
+    @staticmethod
+    def _lookup(key: str, clients: dict[str, str], targets: set[str]) -> str | None:
+        if not key:
+            return None
+        if key in clients:
+            return clients[key]
+        if key in targets:
+            return TAG_TARGET
+        return None
 
     def tag_for(self, company: str) -> str:
-        key = normalise_company(company)
-        if not key:
-            return TAG_NEW
-        # A company in both secrets counts as a client.
-        if key in self.clients:
-            return self.clients[key]
-        if key in self.targets:
-            return TAG_TARGET
-        return TAG_NEW
+        return (self._lookup(exact_company_key(company), self.exact_clients, self.exact_targets)
+                or self._lookup(normalise_company(company), self.clients, self.targets)
+                or TAG_NEW)
 
     def tag_digest(self, body: str, prefix: str = "🏷 ") -> tuple[str, dict]:
         """Insert a tag line after every company line. Returns (text, counts)."""
