@@ -1,0 +1,197 @@
+#!/usr/bin/env python3
+"""Send each profile's digest to Telegram.
+
+Moved out of .github/workflows/scraper.yml so it can be tested. Same
+behaviour as before (split on blank lines, under Telegram's 4096-character
+limit, HTML formatting), plus:
+
+  - Jay's digest gets a tag line under each company: CLIENT, MY CLIENT,
+    PAST CLIENT, TARGET or NEW. Tags come from the PLEXUS_CLIENTS and
+    PLEXUS_TARGETS secrets and are added here, at send time, so they
+    never appear in the committed digest files or in the Actions log.
+  - If a one-off backlog file (backlog_<profile>.txt) exists, it is sent
+    as an attachment after the digest message.
+
+This script prints counts only. Never print company names or tags here:
+the repo and its Actions logs are public.
+"""
+
+import json
+import os
+import re
+import sys
+import time
+import urllib.request
+import uuid
+from pathlib import Path
+
+from company_names import normalise_company
+
+# (profile name, display label, digest file, env var holding the chat id)
+PROFILES = [
+    ("jay",          "Jay (Solana/Rust)",  "jobs_digest.txt",              "TELEGRAM_CHAT_ID"),
+    ("hugo",         "Hugo (Rust crypto)", "jobs_digest_hugo.txt",         "TELEGRAM_CHAT_ID_HUGO"),
+    ("jay_personal", "Jay (market map)",   "jobs_digest_jay_personal.txt", "TELEGRAM_CHAT_ID_JAY_PERSONAL"),
+]
+TAGGED_PROFILES = {"jay"}
+
+TAG_CLIENT = "CLIENT (check owner before contacting)"
+TAG_MY_CLIENT = "MY CLIENT"
+TAG_PAST_CLIENT = "PAST CLIENT (worked with before, check Bullhorn for owner and terms)"
+TAG_TARGET = "TARGET"
+TAG_NEW = "NEW"
+
+# When the same company appears on several client lines, the most specific wins.
+_CLIENT_PRIORITY = {TAG_MY_CLIENT: 0, TAG_CLIENT: 1, TAG_PAST_CLIENT: 2, TAG_TARGET: 3}
+_SUFFIX_TAGS = {"": TAG_CLIENT, "mine": TAG_MY_CLIENT, "past": TAG_PAST_CLIENT, "lapsed": TAG_TARGET}
+
+
+def parse_client_lines(text: str) -> dict[str, str]:
+    """PLEXUS_CLIENTS -> {normalised company: tag}. One company per line,
+    optionally followed by ', mine', ', past' or ', lapsed'."""
+    out: dict[str, str] = {}
+    for raw in (text or "").splitlines():
+        line = raw.strip()
+        if not line:
+            continue
+        name, suffix = line, ""
+        m = re.match(r"^(.*?),\s*(mine|past|lapsed)\s*$", line, re.IGNORECASE)
+        if m:
+            name, suffix = m.group(1), m.group(2).lower()
+        key = normalise_company(name)
+        if not key:
+            continue
+        tag = _SUFFIX_TAGS[suffix]
+        if key not in out or _CLIENT_PRIORITY[tag] < _CLIENT_PRIORITY[out[key]]:
+            out[key] = tag
+    return out
+
+
+def parse_target_lines(text: str) -> set[str]:
+    return {normalise_company(l) for l in (text or "").splitlines() if normalise_company(l)}
+
+
+class Tagger:
+    def __init__(self, clients_text: str = "", targets_text: str = ""):
+        self.clients = parse_client_lines(clients_text)
+        self.targets = parse_target_lines(targets_text)
+
+    def tag_for(self, company: str) -> str:
+        key = normalise_company(company)
+        if not key:
+            return TAG_NEW
+        # A company in both secrets counts as a client.
+        if key in self.clients:
+            return self.clients[key]
+        if key in self.targets:
+            return TAG_TARGET
+        return TAG_NEW
+
+    def tag_digest(self, body: str, prefix: str = "🏷 ") -> tuple[str, dict]:
+        """Insert a tag line after every company line. Returns (text, counts)."""
+        counts: dict[str, int] = {}
+        out: list[str] = []
+        for line in body.split("\n"):
+            out.append(line)
+            m = re.match(r"^🏢\s*(.+)$", line.strip())
+            if m:
+                company = re.sub(r"<[^>]+>", "", m.group(1))
+                company = company.replace("&amp;", "&").strip()
+                tag = self.tag_for(company)
+                counts[tag] = counts.get(tag, 0) + 1
+                out.append(f"{prefix}{tag}")
+        return "\n".join(out), counts
+
+
+def _post(url: str, data: bytes, content_type: str) -> None:
+    req = urllib.request.Request(url, data=data, headers={"Content-Type": content_type})
+    urllib.request.urlopen(req, timeout=30)
+
+
+def send_chunked(token: str, chat_id: str, body: str) -> int:
+    """Split on blank lines (job boundaries) and send chunks under the
+    4096-char Telegram limit. Returns number of messages sent."""
+    if not body or "No new jobs" in body or "Safety cap tripped" in body:
+        return 0
+    sent = 0
+    chunk = ""
+
+    def flush(c: str) -> None:
+        nonlocal sent
+        if not c.strip():
+            return
+        data = json.dumps({
+            "chat_id": chat_id,
+            "text": c.strip(),
+            "parse_mode": "HTML",
+            "disable_web_page_preview": True,
+        }).encode()
+        _post(f"https://api.telegram.org/bot{token}/sendMessage", data, "application/json")
+        sent += 1
+        time.sleep(0.5)
+
+    for block in body.split("\n\n"):
+        candidate = (chunk + "\n\n" + block).strip() if chunk else block
+        if len(candidate) > 4000:
+            flush(chunk)
+            chunk = block
+        else:
+            chunk = candidate
+    flush(chunk)
+    return sent
+
+
+def send_document(token: str, chat_id: str, filename: str, content: str) -> None:
+    boundary = uuid.uuid4().hex
+    parts = [
+        f"--{boundary}\r\nContent-Disposition: form-data; name=\"chat_id\"\r\n\r\n{chat_id}\r\n".encode(),
+        (f"--{boundary}\r\nContent-Disposition: form-data; name=\"document\"; "
+         f"filename=\"{filename}\"\r\nContent-Type: text/plain; charset=utf-8\r\n\r\n").encode()
+        + content.encode("utf-8") + b"\r\n",
+        f"--{boundary}--\r\n".encode(),
+    ]
+    _post(f"https://api.telegram.org/bot{token}/sendDocument", b"".join(parts),
+          f"multipart/form-data; boundary={boundary}")
+
+
+def prepare(name: str, body: str, tagger: Tagger) -> tuple[str, dict]:
+    if name in TAGGED_PROFILES:
+        return tagger.tag_digest(body)
+    return body, {}
+
+
+def main(folder: Path = Path(".")) -> int:
+    token = os.environ.get("TELEGRAM_TOKEN", "")
+    if not token:
+        print("TELEGRAM_TOKEN not set, nothing sent")
+        return 0
+    tagger = Tagger(os.environ.get("PLEXUS_CLIENTS", ""), os.environ.get("PLEXUS_TARGETS", ""))
+    print(f"Tag lists loaded: {len(tagger.clients)} client names, {len(tagger.targets)} target names")
+    for name, label, digest_file, chat_env in PROFILES:
+        chat_id = os.environ.get(chat_env, "").strip()
+        if not chat_id:
+            print(f"  {label}: {chat_env} secret not set, skipping")
+            continue
+        path = folder / digest_file
+        if not path.exists():
+            print(f"  {label}: digest file missing ({digest_file}), skipping")
+            continue
+        body = path.read_text(encoding="utf-8").strip()
+        try:
+            text, counts = prepare(name, body, tagger)
+            sent = send_chunked(token, chat_id, text)
+            print(f"  {label}: sent in {sent} message(s)" if sent else f"  {label}: nothing to send")
+            if counts:
+                print("    tags: " + ", ".join(f"{n} {t.split(' (')[0]}" for t, n in sorted(counts.items())))
+            backlog = folder / f"backlog_{name}.txt"
+            if backlog.exists():
+                content, _ = prepare(name, backlog.read_text(encoding="utf-8"), tagger)
+                send_document(token, chat_id, f"{name}_backlog.txt", content)
+                print(f"  {label}: backlog file sent")
+        except Exception as e:  # keep going for the other profiles
+            print(f"  {label}: SEND FAILED: {type(e).__name__}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(Path(sys.argv[1]) if len(sys.argv) > 1 else Path(".")))

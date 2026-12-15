@@ -34,78 +34,17 @@ jobs:
         run: python web3_job_scraper.py
 
       - name: Send per-profile digests to Telegram
-        run: |
-          python - <<'EOF'
-          import json, os, time, urllib.request
-          from pathlib import Path
-
-          token = os.environ["TELEGRAM_TOKEN"]
-
-          # Each tuple: (display label, digest file, env var holding chat id)
-          PROFILES = [
-              ("Jay (Solana/Rust)",      "jobs_digest.txt",              "TELEGRAM_CHAT_ID"),
-              ("Hugo (Rust crypto)",     "jobs_digest_hugo.txt",         "TELEGRAM_CHAT_ID_HUGO"),
-              ("Jay (market map)",       "jobs_digest_jay_personal.txt", "TELEGRAM_CHAT_ID_JAY_PERSONAL"),
-          ]
-
-          def send_chunked(chat_id: str, body: str, label: str) -> int:
-              """Split on blank lines (job boundaries) and send chunks under
-              the 4096-char Telegram limit. Returns # of messages sent."""
-              if not body or "No new jobs" in body or "Safety cap tripped" in body:
-                  print(f"  {label}: nothing to send")
-                  return 0
-              blocks = body.split("\n\n")
-              chunk = ""
-              sent = 0
-              def flush(c):
-                  nonlocal sent
-                  if not c.strip():
-                      return
-                  data = json.dumps({
-                      "chat_id": chat_id,
-                      "text": c.strip(),
-                      "parse_mode": "HTML",
-                      "disable_web_page_preview": True,
-                  }).encode()
-                  req = urllib.request.Request(
-                      f"https://api.telegram.org/bot{token}/sendMessage",
-                      data=data,
-                      headers={"Content-Type": "application/json"},
-                  )
-                  urllib.request.urlopen(req)
-                  sent += 1
-                  time.sleep(0.5)
-              for block in blocks:
-                  candidate = (chunk + "\n\n" + block).strip() if chunk else block
-                  if len(candidate) > 4000:
-                      flush(chunk)
-                      chunk = block
-                  else:
-                      chunk = candidate
-              flush(chunk)
-              print(f"  {label}: sent in {sent} message(s)")
-              return sent
-
-          for label, digest_file, chat_env in PROFILES:
-              path = Path(digest_file)
-              chat_id = os.environ.get(chat_env, "").strip()
-              if not chat_id:
-                  print(f"  {label}: {chat_env} secret not set, skipping")
-                  continue
-              if not path.exists():
-                  print(f"  {label}: digest file missing ({digest_file}), skipping")
-                  continue
-              body = path.read_text(encoding="utf-8").strip()
-              try:
-                  send_chunked(chat_id, body, label)
-              except Exception as e:
-                  print(f"  {label}: SEND FAILED — {e}")
-          EOF
+        # send_telegram.py adds CLIENT / TARGET / NEW tags to Jay's digest at
+        # send time only, so tags never reach the committed files or this
+        # log. It prints counts only.
+        run: python send_telegram.py
         env:
           TELEGRAM_TOKEN: ${{ secrets.TELEGRAM_TOKEN }}
           TELEGRAM_CHAT_ID:               ${{ secrets.TELEGRAM_CHAT_ID }}
           TELEGRAM_CHAT_ID_HUGO:          ${{ secrets.TELEGRAM_CHAT_ID_HUGO }}
           TELEGRAM_CHAT_ID_JAY_PERSONAL:  ${{ secrets.TELEGRAM_CHAT_ID_JAY_PERSONAL }}
+          PLEXUS_CLIENTS:                 ${{ secrets.PLEXUS_CLIENTS }}
+          PLEXUS_TARGETS:                 ${{ secrets.PLEXUS_TARGETS }}
 
       - name: Commit digests + seen-jobs back to repo
         # Persist every per-profile digest + seen-jobs file so:
@@ -116,7 +55,7 @@ jobs:
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add jobs_digest*.txt seen_jobs*.json
+          git add jobs_digest*.txt seen_jobs*.json feed_state.json
           if git diff --staged --quiet; then
             echo "Nothing to commit"
             exit 0

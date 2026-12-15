@@ -1,0 +1,64 @@
+name: Web3 Job Scraper (dry run)
+
+# Runs the scraper on a work-in-progress branch so changes can be checked
+# before a pull request. It sends nothing to Telegram, uses no secrets and
+# commits nothing back, so the real daily run is not affected. The
+# would-be digests are saved as a downloadable artifact for 3 days.
+
+on:
+  push:
+    branches: ['claude/**']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  dry-run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install dependencies
+        run: |
+          pip install requests beautifulsoup4 feedparser lxml playwright pytest
+          python -m playwright install --with-deps chromium
+
+      - name: Offline tests
+        run: python -m pytest -q tests
+
+      - name: Dry run (nothing sent, nothing saved)
+        run: python web3_job_scraper.py --dry-run
+
+      - name: Board audit
+        if: always()
+        run: mkdir -p dry_run && python tools/audit_boards.py > dry_run/board_audit.txt
+
+      - name: Show results
+        # Only public job-ad text, never client or target tags.
+        if: always()
+        run: |
+          echo "===== Test cases ====="
+          python tools/check_test_cases.py dry_run/jay_report.txt || true
+          echo "===== Board audit ====="
+          cat dry_run/board_audit.txt || true
+          echo "===== Jay digest message ====="
+          cat dry_run/jobs_digest.txt || true
+          echo "===== Jay backlog file (first 150 lines) ====="
+          head -n 150 dry_run/backlog_jay.txt || true
+          echo "===== Kept roles ====="
+          sed -n '/^KEPT after merging/,/^All decisions/p' dry_run/jay_report.txt || true
+
+      - name: Upload would-be digests
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: dry-run-output
+          path: dry_run/
+          retention-days: 3

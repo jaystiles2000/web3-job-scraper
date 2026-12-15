@@ -54,12 +54,16 @@ Further rules:
   - **CLIENT**: a Plexus client. Still shown.
   - **TARGET**: on the target list.
   - **NEW**: on neither list.
-- **Flag "struggling to hire"** on roles open 6+ months or reposted.
-- **Overlap with Hugo's Rust feed is expected and fine.** Don't change the `hugo` or `jay_personal` profiles unless Jay asks.
+- **Hide roles posted more than 3 months (90 days) ago.** Use the earliest posting date of any copy. Roles with no known date are shown. A hidden role is remembered as seen, so it is never sent later. (Jay, 15 Dec 2026.)
+- **Send each role once.** After that, only new roles, daily.
+- **Flag "struggling to hire"** on roles open 2 to 3 months, and on reposts. A repost (the company takes the ad down and posts it again 2+ weeks later) is the one case where a role is sent again, once, flagged as reposted, even if it was first posted more than 3 months ago.
+- **Overlap with Hugo's Rust feed is expected and fine.** Don't change the `hugo` or `jay_personal` profiles unless Jay asks. The 3-month rule is for Jay's feed only.
 
 **Anchor** only counts as the Solana framework. That means phrases like "Anchor framework", `anchor-lang`, "Rust/Anchor", "Anchor (Solana)", or "Anchor" in the same sentence as Solana or Rust. Never match company names (Anchorage Digital, Anchor Co-Living, Anchor Protocol) or ordinary English ("anchor the team").
 
 ### Test cases (from Jay's Telegram digest, 25 Nov to 13 Dec 2026)
+
+These predate the 3-month rule. A "must stay" role posted more than 3 months ago is now hidden, and the dry-run report says so.
 
 **Must disappear:**
 - Every role from Ashby `render`: Paid Media Manager, Software Engineer Cloud Infrastructure, Technical Recruiter, Software Engineer Build Performance, Staff Product Analyst, Senior Brand Designer, Senior Director of Engineering Runtime.
