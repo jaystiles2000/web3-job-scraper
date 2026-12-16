@@ -737,6 +737,27 @@ def first_of_each(records: list[dict]) -> tuple[list[dict], list[dict]]:
     return rows, twice
 
 
+def mixed_up(rows: list[dict]) -> set[int]:
+    """Sheet rows to look at again because of a name mix-up. Until 16 Dec 2026
+    the Sheet matched names loosely, so the finder's results for "Nova
+    Foundation" went into the "Nova Labs" row and the Foundation's own row
+    was never written (its Status is still blank). The first row of each such
+    pair is looked at again. Once the later row has its own results, the
+    pair no longer matches, so this happens once."""
+    first: dict[str, dict] = {}
+    out: set[int] = set()
+    for r in rows:
+        key = normalise_company(r.get("Company", ""))
+        if not key:
+            continue
+        if key not in first:
+            first[key] = r
+        elif (exact_company_key(r["Company"]) != exact_company_key(first[key]["Company"])
+              and not (r.get("Status") or "").strip()):
+            out.add(first[key]["_row"])
+    return out
+
+
 def check_job_boards(sheet, today: str, index_fn=None) -> tuple[dict, dict, dict]:
     """Look rows up on the job boards. Returns (counts, {group: [companies]},
     {company: reason} for rows that still need Jay)."""
@@ -971,7 +992,8 @@ def run(sheet, today: str | None = None, per_run: int = PER_RUN) -> tuple[dict, 
     for this run's changes."""
     today = today or datetime.now(timezone.utc).strftime("%Y-%m-%d")
     rows, twice = first_of_each(sheet.targets().records())
-    todo = [r for r in rows if due(r, today)][:per_run]
+    again = mixed_up(rows)
+    todo = [r for r in rows if due(r, today) or r["_row"] in again][:per_run]
     counts: dict[str, int] = {}
     named: dict[str, list[str]] = {}
     needs: dict[str, str] = {}          # company -> why it needs Jay
@@ -1021,6 +1043,7 @@ def run(sheet, today: str | None = None, per_run: int = PER_RUN) -> tuple[dict, 
             tab.update_cells(row["_row"], {"Evidence": TWICE_NOTE})
             named.setdefault(LISTED_TWICE, []).append(row["Company"].strip())
     counts[f"rows {LISTED_TWICE}"] = len(named.get(LISTED_TWICE, []))
+    counts["rows looked at again after a name mix-up"] = len([r for r in todo if r["_row"] in again])
     counts = {s: n for s, n in counts.items() if n}
     counts["left for next run"] = left
     return counts, named

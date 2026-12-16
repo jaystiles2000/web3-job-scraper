@@ -479,13 +479,13 @@ def test_a_company_listed_twice_is_looked_at_once_and_the_copy_labelled_once(net
     s = _sheet_with("2026-12-16", Fern={"Status": "no careers page", "Website": "https://fern.xyz",
                                         "Evidence": "Not on the job boards the feed reads"})
     tab = s.targets()
-    tab.append([{"Company": "fern", "Source": "Jay"}, {"Company": "Fern Labs", "Source": "Jay"}])
+    tab.append([{"Company": "fern", "Source": "Jay"}, {"Company": "Fernwood", "Source": "Jay"}])
     looked_at = []
-    monkeypatch.setattr(d, "discover", lambda company, *a, **k: looked_at.append(company) or d.Finding(company))
+    monkeypatch.setattr(d, "discover", lambda company, *a, **k: looked_at.append(company) or d.Finding())
     counts, named = d.run(s, "2026-12-16")
     rows = s.targets().records()
-    assert [r["Company"] for r in rows] == ["Fern", "fern", "Fern Labs"]
-    assert looked_at == ["Fern Labs"]                  # a different company, so looked at
+    assert [r["Company"] for r in rows] == ["Fern", "fern", "Fernwood"]
+    assert looked_at == ["Fernwood"]                   # a different company, so looked at
     assert rows[0]["Status"] == "no careers page"     # the first row isn't overwritten by the copy
     assert rows[1]["Evidence"].startswith("Listed twice") and rows[2]["Evidence"] != rows[1]["Evidence"]
     assert named[d.LISTED_TWICE] == ["fern"] and counts["rows listed twice"] == 1
@@ -493,6 +493,25 @@ def test_a_company_listed_twice_is_looked_at_once_and_the_copy_labelled_once(net
     # Next run: already labelled, so not listed again.
     counts, named = d.run(s, "2026-12-16")
     assert d.LISTED_TWICE not in named and "rows listed twice" not in counts
+
+
+def test_rows_mixed_up_by_similar_names_are_looked_at_again_once(net, monkeypatch):
+    # Before the fix, Nova Foundation's results went into the Nova Labs row.
+    s = _sheet_with("2026-12-16", **{"Nova Labs": {"Status": "watching", "Confidence": "high",
+                                                   "Careers URL": "https://jobs.lever.co/nova"}})
+    s.targets().append([{"Company": "Nova Foundation", "Source": "Jay"}])
+    found = {"Nova Labs": "https://jobs.ashbyhq.com/nova-labs", "Nova Foundation": "https://jobs.lever.co/nova"}
+
+    def discover(company, *a, **k):
+        f = d.Finding()
+        f.careers_url, f.platform, f.how_read, f.confidence, f.status = found[company], "x", "API", "high", d.WATCHING
+        return f
+    monkeypatch.setattr(d, "discover", discover)
+    counts, _ = d.run(s, "2026-12-16")
+    rows = {r["Company"]: r["Careers URL"] for r in s.targets().records()}
+    assert rows == found and counts["rows looked at again after a name mix-up"] == 1
+    counts, _ = d.run(s, "2026-12-16")
+    assert counts == {"left for next run": 0}
 
 
 def test_unreadable_boards_alone_send_no_message(monkeypatch):

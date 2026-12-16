@@ -102,7 +102,9 @@ The Sheet has an **About** tab explaining every column. In short:
 A company typed into the Targets tab twice is looked at once, from the
 first row. The copy gets "Listed twice" in Evidence so Jay can delete it.
 Names are matched exactly first, so "Nova Labs" and "Nova Foundation" are
-two companies with their own rows.
+two companies with their own rows. Before 16 Dec 2026 the second one's
+results went into the first one's row, so a row mixed up that way is
+looked at again once.
 
 Jay gets a Telegram summary listing the companies that need him, grouped
 by reason.
