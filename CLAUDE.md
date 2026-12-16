@@ -115,6 +115,13 @@ Never exclude anyone automatically.
 - The watcher checks every new role with the same Solana or Rust rule as Jay's feed, reading the full ad, so big clients only alert on roles that match. Each alert carries its CLIENT, MY CLIENT, PAST CLIENT or TARGET tag.
 - An ad the watcher can't read is tried on three runs. After that, a role at a MY CLIENT, PAST CLIENT or TARGET company is sent once, marked "Couldn't read the ad, check by hand", with its title and link. A CLIENT (colleague's) role is dropped.
 
+**Job boards as a careers source** (Jay, 15 and 16 Dec 2026):
+
+- Rows with no careers page, no website, a bot check or "needs Jay" are looked up on the job boards the feed already reads, jobs.solana.com first. A listing with open roles becomes the careers source.
+- Same website means high confidence. Same exact name alone means "check": watched, its alerts say so, and Jay confirms it, because two companies can share a name.
+- A missing website is filled in from jobs.solana.com when a company there has exactly the same name (also "check").
+- "Needs Jay" rows: Evidence starts with the reason, so Jay can sort by it, and the Careers URL holds the best guess.
+
 **Sector** (Jay, 15 Dec 2026): the Clients and Targets tabs have a Sector column, which is Jay's. It was filled once from his `Company_Sectors.csv`, imported into the Sheet as a tab, by exact name only. No match stays blank for Jay to fill. Never commit that file, and never write to the column again.
 
 ## Data and safety

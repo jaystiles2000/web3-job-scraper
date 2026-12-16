@@ -31,6 +31,8 @@ class FakeWeb:
     def __init__(self):
         self.pages = {}
         self.requested = []
+        self.posts = {}
+        self.posted = []
 
     def add_json(self, url, data):
         self.pages[url] = FakeResponse(url, data=data)
@@ -75,6 +77,33 @@ class FakeWeb:
         self.add_html(url, "<html><script id=\"__NEXT_DATA__\" type=\"application/json\">"
                            f"{json.dumps(data)}</script></html>")
 
+    def add_post(self, url, answer):
+        """A search that answers POSTs: answer(body) gives the JSON reply."""
+        self.posts[url] = answer
+
+    def getro_board(self, origin, cid, companies, jobs_by_org=None, ignore_filter=False):
+        """A Getro job board: its page (with the board's id), its company
+        search (12 a page, like the real one) and its job search."""
+        data = {"props": {"pageProps": {"network": {"id": cid}}}}
+        page = f'<html><script id="__NEXT_DATA__" type="application/json">{json.dumps(data)}</script></html>'
+        self.add_html(f"{origin}/jobs", page)
+        for org in (jobs_by_org or {}):
+            self.add_html(f"{origin}/jobs?organization.id={org}", page)
+
+        def companies_search(body):
+            n = body["page"]
+            return {"results": {"companies": companies[n * 12:(n + 1) * 12], "count": len(companies)}}
+
+        def jobs_search(body):
+            wanted = (body.get("filters") or {}).get("organization.id") or []
+            jobs = [j for org, js in (jobs_by_org or {}).items() for j in js
+                    if ignore_filter or org in wanted]
+            n, per = body["page"], body["hitsPerPage"]
+            return {"results": {"jobs": jobs[n * per:(n + 1) * per], "count": len(jobs)}}
+
+        self.add_post(f"https://api.getro.com/api/v2/collections/{cid}/search/companies", companies_search)
+        self.add_post(f"https://api.getro.com/api/v2/collections/{cid}/search/jobs", jobs_search)
+
     def get(self, url, timeout=15):
         self.requested.append(url)
         return self.pages.get(url)
@@ -84,12 +113,19 @@ class FakeWeb:
         self.requested.append(url)
         return self.pages.get(url) or FakeResponse(url, text="", status=404)
 
+    def raw_post(self, url, json=None, headers=None, timeout=None, **kw):
+        """Stand-in for requests.post: unknown URLs answer 404."""
+        self.posted.append((url, json))
+        answer = self.posts.get(url)
+        return FakeResponse(url, data=answer(json or {})) if answer else FakeResponse(url, text="", status=404)
+
 
 @pytest.fixture
 def web(monkeypatch):
     fake = FakeWeb()
     monkeypatch.setattr(w, "get", fake.get)
     monkeypatch.setattr(w.requests, "get", fake.raw_get)
+    monkeypatch.setattr(w.requests, "post", fake.raw_post)
     monkeypatch.setattr(w, "url_is_alive", lambda url, timeout=8: True)
     monkeypatch.setattr(w, "JAY_HOST_DELAY", 0)
     monkeypatch.setattr(w, "REQUEST_DELAY", 0)

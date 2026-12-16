@@ -50,7 +50,9 @@ CHECK_BY_HAND = "Couldn't read the ad, check by hand"
 # Jay, 15 Dec 2026: a new role at these companies is worth knowing about
 # even when its ad can't be read. A colleague's client's role is dropped.
 CHECK_BY_HAND_TAGS = {st.TAG_MY_CLIENT, st.TAG_PAST_CLIENT, st.TAG_TARGET}
-WATCHABLE = {"high", "medium", d.CONFIRMED}
+WATCHABLE = {"high", "medium", d.CHECK, d.CONFIRMED}
+# Jay, 16 Dec 2026: a company matched on name alone is watched while he checks it.
+NAME_ONLY = "Matched on name only, check it's the right company"
 
 
 def _days_between(a: str, b: str) -> int:
@@ -66,6 +68,7 @@ class Memory:
     def __init__(self, records: list[dict]):
         self.jobs: dict[tuple[str, str], list[str]] = {}    # (company, id) -> [first seen, last seen]
         self.seeded: dict[str, str] = {}
+        self.sources: dict[str, str] = {}                     # company -> careers page last read
         self.alerted: dict[str, str] = {}
         self.pages: dict[str, dict] = {}
         self.undecided: dict[tuple[str, str], int] = {}     # (company, id) -> tries so far
@@ -75,6 +78,8 @@ class Memory:
                 self.jobs[(company, rec.get("Key", ""))] = [rec.get("Value", ""), rec.get("Updated", "")]
             elif kind == "seeded":
                 self.seeded[company] = rec.get("Value", "")
+                if rec.get("Key"):
+                    self.sources[company] = rec["Key"]
             elif kind == "alerted":
                 self.alerted[company] = rec.get("Value", "")
             elif kind == "undecided":
@@ -100,6 +105,20 @@ class Memory:
             self.seeded[company] = today
         return new
 
+    def new_source(self, company: str, url: str) -> bool:
+        """When a company's careers page changes (the finder moved it to a job
+        board, or Jay pasted a new one), its roles get new ids. Forget the old
+        ones so the next read is silent, like a first read, instead of
+        sending every open role again. Returns True if it changed."""
+        before = self.sources.get(company)
+        self.sources[company] = url
+        if not before or before == url:
+            return False
+        self.seeded.pop(company, None)
+        self.jobs = {k: v for k, v in self.jobs.items() if k[0] != company}
+        self.undecided = {k: v for k, v in self.undecided.items() if k[0] != company}
+        return True
+
     def note_page(self, company: str, url: str, chars: int, fingerprint: str, today: str) -> bool:
         """For pages waiting for the Claude step. Returns True if it changed."""
         p = self.pages.get(company) or {"url": url, "since": today, "checks": 0, "changes": 0}
@@ -114,7 +133,8 @@ class Memory:
         for (company, key), (first, last) in sorted(self.jobs.items()):
             if _days_between(last, today) <= FORGET_AFTER_DAYS:
                 out.append({"Company": company, "Kind": "job", "Key": key, "Value": first, "Updated": last})
-        out += [{"Company": c, "Kind": "seeded", "Value": v, "Updated": v} for c, v in sorted(self.seeded.items())]
+        out += [{"Company": c, "Kind": "seeded", "Key": self.sources.get(c, ""), "Value": v, "Updated": v}
+                for c, v in sorted(self.seeded.items())]
         out += [{"Company": c, "Kind": "alerted", "Value": v, "Updated": v} for c, v in sorted(self.alerted.items())]
         out += [{"Company": c, "Kind": "undecided", "Key": k, "Value": str(n), "Updated": today}
                 for (c, k), n in sorted(self.undecided.items())]
@@ -155,6 +175,8 @@ def format_instant(company: str, tag: str, job: dict, lane: str, angle: str, pre
              f"Role: {html.escape(job['title'])}"]
     if job.get("_unread"):
         lines.append(f"⚠️ {CHECK_BY_HAND}")
+    if job.get("_name_only"):
+        lines.append(f"⚠️ {NAME_ONLY}")
     lines += [f"Lane: {lane.replace('_', ' ')}"]
     if job.get("posted_at"):
         lines.append(f"Posted: {job['posted_at']}")
@@ -169,6 +191,7 @@ def format_digest(items: list[tuple[str, dict]], prefix: str, today: str, tagger
     lines = [f"<b>{html.escape(prefix)} {today}</b>"]
     for company, job in items:
         unread = f"\n⚠️ {CHECK_BY_HAND}" if job.get("_unread") else ""
+        unread += f"\n⚠️ {NAME_ONLY}" if job.get("_name_only") else ""
         lines.append(f"{html.escape(company)}: {html.escape(job['title'])}\n"
                      f"🏷 {html.escape(tagger.tag_for(company))}{unread}\n{html.escape(job['url'])}")
     return "\n\n".join(lines)
@@ -219,6 +242,8 @@ def run(sheet, config: dict, today: str, weekend: bool, dry: bool, tagger=None) 
             counts["claude pages changed"] += memory.note_page(company, row["Careers URL"].strip(),
                                                                res.chars, res.fingerprint, today)
         elif res.status == r.READ:
+            if memory.new_source(company, row["Careers URL"].strip()):
+                counts["companies re-read silently (careers page changed)"] += 1
             platform = (row.get("Platform") or "page").strip()
             _, board = d.detect_ats(row["Careers URL"])
             by_id = {stable_job_id(platform, board, j["external_id"], j["title"], j["url"]): j for j in res.jobs}
@@ -257,6 +282,9 @@ def run(sheet, config: dict, today: str, weekend: bool, dry: bool, tagger=None) 
                 memory.undecided.pop((company, i), None)
                 if decision:
                     new.append(by_id[i])
+            if (row.get("Confidence") or "").strip().lower() == d.CHECK:
+                for j in new:
+                    j["_name_only"] = True
             if new:
                 new_by_company[company] = new
 

@@ -1262,6 +1262,37 @@ def scrape_octopus()          -> list[dict]: return _getro("octopusventures", "O
 def scrape_base_hirechain()   -> list[dict]: return _getro("basehirechain",   "Base Ecosystem",     "https://base.hirechain.io/")
 
 
+# Every Getro board the feed reads, jobs.solana.com first. The BD watcher's
+# careers page finder looks companies up here when they have no careers page
+# of their own (Jay, 15 Dec 2026). Keep in step with the scrape_* functions
+# above (a test checks).
+GETRO_BOARDS = [
+    ("solana", "SolanaJobs", "https://jobs.solana.com/jobs"),
+    ("safary", "Safary", "https://jobs.safary.club/jobs"),
+    ("bitkraft", "BITKRAFT VC", "https://careers.bitkraft.vc/jobs"),
+    ("multicoin", "Multicoin Capital", "https://jobs.multicoin.capital"),
+    ("delphi", "Delphi Ventures", "https://jobs.delphiventures.io/jobs"),
+    ("galaxy", "Galaxy Ventures", "https://venturecareers.galaxy.com/jobs"),
+    ("jumpcrypto", "Jump Crypto", "https://jobs.jumpcrypto.com/jobs"),
+    ("polychain", "Polychain", "https://jobs.polychain.capital/jobs"),
+    ("framework", "Framework Ventures", "https://jobs.framework.ventures"),
+    ("coinfund", "CoinFund", "https://jobs.coinfund.io/jobs"),
+    ("outlierventures", "Outlier Ventures", "https://jobs.outlierventures.io"),
+    ("electriccapital", "Electric Capital", "https://jobs.electriccapital.com/jobs"),
+    ("variant", "Variant Fund", "https://jobs.variant.fund"),
+    ("pantera", "Pantera Capital", "https://jobs.panteracapital.com/jobs"),
+    ("lemniscap", "Lemniscap", "https://careers.lemniscap.com/jobs"),
+    ("dragonfly", "Dragonfly", "https://jobs.dragonfly.xyz"),
+    ("avax", "Avalanche Ecosystem", "https://jobs.avax.network"),
+    ("ton", "TON Ecosystem", "https://jobs.ton.org"),
+    ("blockchainassociation", "Blockchain Association", "https://jobs.theblockchainassociation.org/jobs"),
+    ("fabric", "Fabric VC", "https://careers.fabric.vc/jobs"),
+    ("octopusventures", "Octopus Ventures", "https://talent.octopusventures.com/jobs"),
+    ("basehirechain", "Base Ecosystem", "https://base.hirechain.io/"),
+]
+GETRO_COMPANIES_API = "https://api.getro.com/api/v2/collections/{cid}/search/companies"
+
+
 def scrape_venturecapitalcareers() -> list[dict]:
     """VentureCapitalCareers.com - VC portfolio jobs.
     Real job URLs are /companies/{firm}/jobs/{slug}.

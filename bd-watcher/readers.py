@@ -7,6 +7,9 @@ jobs:
   1. API: the platform's public job feed (Ashby, Greenhouse, Lever,
      Workable, Recruitee, Breezy, Personio, Pinpoint, SmartRecruiters).
   2. Getro data, RSS and JSON in page: free, read from the page itself.
+     "Getro board": a job board's page for a company with no careers page
+     of its own (jobs.solana.com and the VC boards), read through the
+     board's own search, filtered to that company.
   3. "page + Claude" and "Playwright + Claude": pages that list jobs only
      as text. Until Jay approves the Claude step, these are only counted
      (text size and whether it changed) so the monthly cost can be worked
@@ -28,7 +31,7 @@ import xml.etree.ElementTree as ET
 from collections import deque
 from dataclasses import dataclass, field
 from pathlib import Path
-from urllib.parse import urljoin
+from urllib.parse import parse_qs, urljoin, urlparse
 
 from bs4 import BeautifulSoup
 
@@ -301,6 +304,33 @@ def _getro(url: str):
                                     for j in jobs))
 
 
+def _getro_board(url: str):
+    """A job board's page showing one company's roles, such as
+    jobs.solana.com/jobs?organization.id=123, for a company with no careers
+    page of its own. Read through the board's own search, filtered to the
+    company, so other companies' roles never get in. Each role links to the
+    original ad where the board has one."""
+    org = (parse_qs(urlparse(url).query).get("organization.id") or [""])[0]
+    if not org.isdigit():
+        return Result(FAILED, note="no company id in the job board link")
+    page, bad = _get(url)
+    if bad:
+        return bad
+    data = w._next_data(page.text)
+    cid = w._getro_collection_id(data) if data else None
+    if not cid:
+        return Result(FAILED, note="not a job board page")
+    origin = "{0.scheme}://{0.netloc}".format(urlparse(url))
+    records = d.board_jobs(d.BoardCompany(d.domain(origin), origin, cid, int(org), "", "", 0))
+    jobs = []
+    for item in records:
+        job = w._getro_record_to_job(item, "a job board", origin + "/jobs")
+        if job:
+            jobs.append(_job(job["title"], job.get("apply_url") or job["url"], job.get("posted_at"),
+                             job.get("location"), external_id=item.get("id")))
+    return Result(READ, _clean_list(jobs))
+
+
 # ---------------------------------------------------------------------------
 # 3. Pages that need Claude (counted only until Jay approves)
 # ---------------------------------------------------------------------------
@@ -340,6 +370,8 @@ def read_row(row: dict) -> Result:
             return FEEDS[platform](board)
         if how == "Getro data":
             return _getro(url)
+        if how == "Getro board":
+            return _getro_board(url)
         if how == "RSS":
             return _rss(url, platform, board)
         if how == "JSON in page":

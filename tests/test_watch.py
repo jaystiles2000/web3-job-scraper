@@ -373,3 +373,78 @@ def test_test_run_alerts_go_below_discoverys_summary(monkeypatch):
     monkeypatch.setenv("BD_WATCHER_DRY_RUN", "1")
     watch.main()
     assert [r["Message"] for r in s.test_run().records()] == ["Discovery summary", "BD TRIGGER: Nova\nRole: R&D"]
+
+
+# ---------------------------------------------------------------------------
+# Job board listings and "check" rows (Jay, 16 Dec 2026)
+# ---------------------------------------------------------------------------
+
+SOL = "https://jobs.solana.com"
+
+
+def _ad(org, name, job_id, title, url):
+    return {"id": job_id, "title": title, "slug": "role", "url": url, "created_at": 1765800000,
+            "organization": {"id": org, "slug": name.lower(), "name": name}}
+
+
+def test_job_board_listing_reads_only_that_company(net, monkeypatch):
+    monkeypatch.setattr(d, "BOARD_DELAY", 0)
+    nova = [_ad(7, "Nova", 100 + i, f"Rust Engineer {i}", f"https://jobs.ashbyhq.com/nova/{i}") for i in range(23)]
+    other = [_ad(8, "Kite", 900, "Solana Engineer", "https://jobs.lever.co/kite/900")]
+    # A board whose search ignores the company filter: other companies' roles must still stay out.
+    net.getro_board(SOL, "858", [], {7: nova, 8: other}, ignore_filter=True)
+    res = r.read_row(row("Nova", f"{SOL}/jobs?organization.id=7", how="Getro board", platform="Getro board"))
+    assert res.status == r.READ and len(res.jobs) == 23
+    assert res.jobs[0]["url"] == "https://jobs.ashbyhq.com/nova/0"          # the original ad
+    assert res.jobs[0]["external_id"] == "100" and res.jobs[0]["posted_at"] == "2025-12-15"
+    bodies = [b for u, b in net.posted if u.endswith("/search/jobs")]
+    assert [b["page"] for b in bodies] == [0, 1, 2]     # until a page comes back empty
+    assert bodies[0]["filters"] == {"organization.id": [7]}
+
+
+def test_job_board_link_without_a_company_fails_cleanly(net):
+    res = r.read_row(row("Nova", f"{SOL}/jobs", how="Getro board"))
+    assert res.status == r.FAILED and "no company id" in res.note
+
+
+def test_check_rows_are_watched_and_their_alerts_say_so(monkeypatch):
+    s = _sheet([row("Nova", "https://jobs.solana.com/jobs?organization.id=7", how="Getro board",
+                    platform="Getro board", confidence="check")])
+    boards = {"Nova": [("1", "Rust Engineer", "")]}
+    _board(monkeypatch, boards)
+    counts, _ = watch.run(s, CONFIG, TODAY, weekend=False, dry=False)
+    assert counts["companies"] == 1
+    boards["Nova"] += [("2", "Senior Rust Engineer", ""), ("3", "Solana Engineer", "")]
+    _, msgs = watch.run(s, CONFIG, "2026-12-16", weekend=False, dry=False)
+    assert "Matched on name only" in msgs[0] and "Matched on name only" in msgs[1]
+    assert all("—" not in m and ";" not in m for m in msgs)
+
+
+def test_a_changed_careers_page_is_read_again_silently(monkeypatch):
+    s = _sheet(ROWS[:1])
+    boards = {"Nova": [("1", "Rust Engineer", ""), ("2", "Solana Engineer", "")]}
+    _board(monkeypatch, boards)
+    watch.run(s, CONFIG, TODAY, weekend=False, dry=False)
+    # The finder moves Nova to a job board listing: same roles, new ids.
+    s.update_target("Nova", {"Careers URL": "https://jobs.solana.com/jobs?organization.id=7",
+                             "Platform": "Getro board", "How read": "Getro board"})
+    boards["Nova"] = [("a1", "Rust Engineer", ""), ("a2", "Solana Engineer", "")]
+    counts, msgs = watch.run(s, CONFIG, "2026-12-16", weekend=False, dry=False)
+    assert msgs == [] and counts["companies re-read silently (careers page changed)"] == 1
+    # After that, a new role alerts as usual.
+    boards["Nova"].append(("a3", "Rust Lead", ""))
+    counts, msgs = watch.run(s, CONFIG, "2026-12-17", weekend=False, dry=False)
+    assert counts["new roles"] == 1 and "Rust Lead" in msgs[0]
+    assert "companies re-read silently (careers page changed)" not in counts
+
+
+def test_memory_from_before_sources_were_kept_is_not_re_read():
+    m = watch.Memory([{"Company": "Nova", "Kind": "seeded", "Key": "", "Value": "2026-12-10"},
+                      {"Company": "Nova", "Kind": "job", "Key": "Ashby:nova:1", "Value": "2026-12-10"}])
+    assert not m.new_source("Nova", "https://jobs.ashbyhq.com/nova")      # first time it's noted
+    assert "Nova" in m.seeded and ("Nova", "Ashby:nova:1") in m.jobs
+    assert not m.new_source("Nova", "https://jobs.ashbyhq.com/nova")
+    assert m.new_source("Nova", "https://jobs.lever.co/nova")
+    assert "Nova" not in m.seeded and not m.jobs
+    rec = next(x for x in m.records("2026-12-16") if x["Kind"] == "seeded") if m.seeded else None
+    assert rec is None
