@@ -23,8 +23,11 @@ After the pause, in this order:
 1. The monthly cost of the Claude step (reading the careers pages that wait for it), worked out from the real runs.
 2. The job board audit report (report only, no code changes).
 
-Jay will bring a batch of fixes from the real alerts at the same time. One fix is already agreed for that batch:
+Jay will bring a batch of fixes from the real alerts at the same time. Already agreed for that batch:
 
+- **Skip general applications** (Jay, 16 Dec), such as "Don't See A Perfect Fit?". They aren't real roles.
+- **Skip intern and campus roles** (Jay, 16 Dec), such as "Campus Python Software Engineer (Intern)".
+- **Name the careers pages that failed** (Jay, 16 Dec). The first real watcher run after #7 had 14 failed, up from 4. The log can't name them (counts only), so give Jay the list another way, for example in the Sheet.
 - **Remember careers pages Jay rejected** (Jay, 16 Dec). On 16 Dec Jay checked every "needs Jay" row. Where the guess was wrong and he found no careers page, he deleted the Careers URL. At the 30-day recheck, `discover()` would suggest the same wrong page again. The fix:
   - The finder keeps the page it suggested for each row.
   - A page Jay deleted or replaced is never suggested again for that company.
@@ -158,6 +161,8 @@ Never exclude anyone automatically.
 - A listing whose ads all point to one job board with a public feed (Ashby, Greenhouse and so on) is read there. Otherwise the job board's page for that company is read. Watched companies whose own page waits for the Claude step, or whose ads sit on another job board, move to the board's listing. Pages Jay confirmed never move.
 - When an ad sits on the company's own site, the Solana or Rust check reads the job board's copy first, then the company's page. Alerts link to the company's own ad.
 - When a company's careers page changes, the watcher reads it silently once, like a first read, so its open roles aren't sent again as new.
+- The same silent read happens when a company read in the last week comes back with none of the roles it had (3 or more on both reads), because its roles got new ids. (16 Dec: companies watched before the page was remembered moved to a job board, and old roles at three of them were sent as new.)
+- A careers page Jay confirmed that has gone is reported to him once, not on every run. He hears again only for a different page, or if it comes back and goes again.
 - Boards that couldn't be read never send a summary on their own.
 
 **Company names in the Sheet** (16 Dec 2026):

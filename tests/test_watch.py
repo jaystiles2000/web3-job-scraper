@@ -473,3 +473,71 @@ def test_memory_from_before_sources_were_kept_is_not_re_read():
     assert "Nova" not in m.seeded and not m.jobs
     rec = next(x for x in m.records("2026-12-16") if x["Kind"] == "seeded") if m.seeded else None
     assert rec is None
+
+
+def test_roles_with_new_ids_are_read_again_silently(monkeypatch):
+    # 16 Dec 2026: companies watched before the careers page was remembered
+    # moved to a job board listing. Their roles came back with new ids, and
+    # old roles were sent as new. A company whose roles all change at once
+    # is read again silently, like a first read.
+    s = _sheet(ROWS[:1])
+    boards = {"Nova": [("1", "Rust Engineer", ""), ("2", "Solana Engineer", ""), ("3", "Rust Lead", "")]}
+    _board(monkeypatch, boards)
+    watch.run(s, CONFIG, TODAY, weekend=False, dry=False)
+    boards["Nova"] = [("a1", "Rust Engineer", ""), ("a2", "Solana Engineer", ""), ("a3", "Rust Lead", "")]
+    counts, msgs = watch.run(s, CONFIG, "2026-12-16", weekend=False, dry=False)
+    assert msgs == [] and counts["companies re-read silently (role ids changed)"] == 1
+    assert "re-read silently (role ids changed)" in watch.log_line(counts)
+    # After that, a new role alerts as usual.
+    boards["Nova"].append(("a4", "Senior Rust Engineer", ""))
+    counts, msgs = watch.run(s, CONFIG, "2026-12-17", weekend=False, dry=False)
+    assert counts["new roles"] == 1 and "Senior Rust Engineer" in msgs[0]
+
+
+def test_a_small_company_replacing_its_roles_still_alerts(monkeypatch):
+    s = _sheet(ROWS[:1])
+    boards = {"Nova": [("1", "Rust Engineer", "")]}
+    _board(monkeypatch, boards)
+    watch.run(s, CONFIG, TODAY, weekend=False, dry=False)
+    boards["Nova"] = [("2", "Solana Engineer", "")]
+    counts, msgs = watch.run(s, CONFIG, "2026-12-16", weekend=False, dry=False)
+    assert counts["new roles"] == 1 and "Solana Engineer" in msgs[0]
+    assert "companies re-read silently (role ids changed)" not in counts
+
+
+def test_a_company_not_read_for_weeks_keeps_its_new_roles(monkeypatch):
+    s = _sheet(ROWS[:1])
+    boards = {"Nova": [("1", "Rust Engineer", ""), ("2", "Solana Engineer", ""), ("3", "Rust Lead", "")]}
+    _board(monkeypatch, boards)
+    watch.run(s, CONFIG, TODAY, weekend=False, dry=False)
+    boards["Nova"] = [("4", "Rust Engineer II", ""), ("5", "Solana Engineer II", ""), ("6", "Rust Lead II", "")]
+    counts, _ = watch.run(s, CONFIG, "2027-01-20", weekend=False, dry=False)
+    assert counts["new roles"] == 3
+
+
+def test_a_gone_page_jay_confirmed_is_reported_once(monkeypatch):
+    s = _sheet(ROWS[1:2])                                    # Kite, confirmed by Jay
+    boards = {"Kite": r.Result(r.GONE, note="page gone (404)")}
+    _board(monkeypatch, boards)
+    tab = s.targets()
+
+    def set_row(**changes):
+        # As the finder does on its next run (or Jay, for the Careers URL).
+        tab.update_cells(tab.records()[0]["_row"], changes)
+
+    _, msgs = watch.run(s, CONFIG, TODAY, weekend=False, dry=False)
+    assert len(msgs) == 1 and "you confirmed has gone" in msgs[0] and "Kite" in msgs[0]
+    set_row(Status="watching")
+    _, msgs = watch.run(s, CONFIG, "2026-12-16", weekend=False, dry=False)
+    assert msgs == [] and tab.records()[0]["Status"] == "needs Jay"
+    # Jay pastes another page, and that one has gone too: he hears once more.
+    set_row(Status="watching", **{"Careers URL": "https://jobs.ashbyhq.com/kite-two"})
+    _, msgs = watch.run(s, CONFIG, "2026-12-17", weekend=False, dry=False)
+    assert len(msgs) == 1 and "you confirmed has gone" in msgs[0]
+    # It comes back, then goes again later: that's news again.
+    set_row(Status="watching")
+    boards["Kite"] = [("5", "Office Manager", "")]
+    watch.run(s, CONFIG, "2026-12-18", weekend=False, dry=False)
+    boards["Kite"] = r.Result(r.GONE, note="page gone (404)")
+    _, msgs = watch.run(s, CONFIG, "2026-12-19", weekend=False, dry=False)
+    assert len(msgs) == 1 and "you confirmed has gone" in msgs[0]

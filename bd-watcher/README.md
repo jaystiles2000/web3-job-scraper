@@ -124,7 +124,11 @@ by reason.
 3. The first time a company is read, its current roles are remembered
    silently. After that, only new roles are sent. When a company's careers
    page changes (moved to a job board, or Jay pastes a new one), it is read
-   silently once more, so its open roles aren't sent again.
+   silently once more, so its open roles aren't sent again. The same
+   happens when a company read in the last week comes back with none of the
+   roles it had (3 or more on both reads): its roles got new ids, they are
+   not new roles. Smaller companies, and companies not read for over a
+   week, alert as usual.
 4. **Jay's rule first.** Every new role goes through the same Solana or
    Rust check as Jay's job feed, reading the full ad. Roles that don't
    match are remembered and never sent, so big clients only alert on
@@ -141,8 +145,10 @@ by reason.
    week, the rest go into a digest. At weekends everything goes into the
    digest.
 7. A page that shows a bot check is marked blocked and never bypassed. A
-   page that has gone is looked for again by discovery (or flagged to Jay
-   if he confirmed it himself).
+   page that has gone is looked for again by discovery. If Jay confirmed
+   it himself, he is told once, not on every run, and the row is set to
+   "needs Jay". He hears again only for a different page, or if the page
+   comes back and goes again.
 8. If more than a quarter of pages can't be read in one run, Jay gets a
    warning.
 

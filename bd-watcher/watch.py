@@ -45,6 +45,10 @@ from core import angle_for, classify_lane, load_config, stable_job_id  # noqa: E
 FORGET_AFTER_DAYS = 180      # roles not seen for this long are forgotten
 TEST_RUN_NEW_DAYS = 7        # dry run: roles posted this recently count as new
 UNDECIDED_RETRIES = 2        # an ad that can't be read is tried on this many more runs
+# A company read in the last week that comes back with none of the roles it
+# had (at least this many on both reads) has new role ids, not new roles.
+IDS_CHANGED_MIN = 3
+IDS_CHANGED_DAYS = 7
 LATER = "later"              # the run's read budget was used up: not counted as a try
 CHECK_BY_HAND = "Couldn't read the ad, check by hand"
 # Jay, 15 Dec 2026: a new role at these companies is worth knowing about
@@ -72,6 +76,7 @@ class Memory:
         self.alerted: dict[str, str] = {}
         self.pages: dict[str, dict] = {}
         self.undecided: dict[tuple[str, str], int] = {}     # (company, id) -> tries so far
+        self.gone: dict[str, list[str]] = {}                  # company -> [gone page Jay was told about, date]
         for rec in records:
             company, kind = rec.get("Company", ""), rec.get("Kind", "")
             if kind == "job":
@@ -87,6 +92,8 @@ class Memory:
                     self.undecided[(company, rec.get("Key", ""))] = int(rec.get("Value", "") or 0)
                 except ValueError:
                     pass
+            elif kind == "gone":
+                self.gone[company] = [rec.get("Key", ""), rec.get("Value", "")]
             elif kind == "page":
                 try:
                     self.pages[company] = json.loads(rec.get("Value", "") or "{}")
@@ -114,9 +121,34 @@ class Memory:
         self.sources[company] = url
         if not before or before == url:
             return False
+        self.forget(company)
+        return True
+
+    def ids_changed(self, company: str, ids: list[str], today: str) -> bool:
+        """True when a company read in the last week comes back with none of
+        the roles it had. Its roles got new ids (its careers page moved before
+        the page was remembered, or the way it's read changed), so sending
+        them would repeat old roles as new. Real roles never all change
+        between two reads a few hours apart. Found on 16 Dec 2026, when
+        companies watched before the page was remembered moved to a job board."""
+        if company not in self.seeded or len(ids) < IDS_CHANGED_MIN:
+            return False
+        recent = {i for (c, i), (_, last) in self.jobs.items()
+                  if c == company and _days_between(last, today) <= IDS_CHANGED_DAYS}
+        return len(recent) >= IDS_CHANGED_MIN and not recent.intersection(ids)
+
+    def forget(self, company: str) -> None:
+        """Forget a company's roles, so its next read is silent like a first read."""
         self.seeded.pop(company, None)
         self.jobs = {k: v for k, v in self.jobs.items() if k[0] != company}
         self.undecided = {k: v for k, v in self.undecided.items() if k[0] != company}
+
+    def tell_gone(self, company: str, url: str, today: str) -> bool:
+        """A careers page Jay confirmed has gone. True the first time for
+        this page, so he is told once, not on every run until he fixes it."""
+        if (self.gone.get(company) or [""])[0] == url:
+            return False
+        self.gone[company] = [url, today]
         return True
 
     def note_page(self, company: str, url: str, chars: int, fingerprint: str, today: str) -> bool:
@@ -138,6 +170,8 @@ class Memory:
         out += [{"Company": c, "Kind": "alerted", "Value": v, "Updated": v} for c, v in sorted(self.alerted.items())]
         out += [{"Company": c, "Kind": "undecided", "Key": k, "Value": str(n), "Updated": today}
                 for (c, k), n in sorted(self.undecided.items())]
+        out += [{"Company": c, "Kind": "gone", "Key": url, "Value": when, "Updated": when}
+                for c, (url, when) in sorted(self.gone.items())]
         out += [{"Company": c, "Kind": "page", "Key": p.get("url", ""), "Value": json.dumps(p, sort_keys=True),
                  "Updated": p.get("last", "")} for c, p in sorted(self.pages.items())]
         return out
@@ -234,7 +268,10 @@ def run(sheet, config: dict, today: str, weekend: bool, dry: bool, tagger=None) 
                     "Evidence": f"Watcher stopped at {res.note}. Try a VC portfolio job board, or check by hand."})
         elif res.status == r.GONE and not dry:
             if (row.get("Confidence") or "").strip().lower() == d.CONFIRMED:
-                gone_confirmed.append(company)
+                # The finder sets a confirmed row back to watching on its next
+                # run, so this is found again each run. Jay hears about it once.
+                if memory.tell_gone(company, row["Careers URL"].strip(), today):
+                    gone_confirmed.append(company)
                 sheet.update_target(company, {"Status": d.NEEDS_JAY, "Last checked": today,
                                               "Evidence": "The careers page you confirmed has gone. Please check it."})
             else:
@@ -245,11 +282,15 @@ def run(sheet, config: dict, today: str, weekend: bool, dry: bool, tagger=None) 
             counts["claude pages changed"] += memory.note_page(company, row["Careers URL"].strip(),
                                                                res.chars, res.fingerprint, today)
         elif res.status == r.READ:
+            memory.gone.pop(company, None)
             if memory.new_source(company, row["Careers URL"].strip()):
                 counts["companies re-read silently (careers page changed)"] += 1
             platform = (row.get("Platform") or "page").strip()
             _, board = d.detect_ats(row["Careers URL"])
             by_id = {stable_job_id(platform, board, j["external_id"], j["title"], j["url"]): j for j in res.jobs}
+            if memory.ids_changed(company, list(by_id), today):
+                memory.forget(company)
+                counts["companies re-read silently (role ids changed)"] += 1
             counts["roles open"] += len(by_id)
             first_read = company not in memory.seeded
             counts["companies seeded"] += first_read
@@ -333,6 +374,8 @@ def run(sheet, config: dict, today: str, weekend: bool, dry: bool, tagger=None) 
 def log_line(counts: dict) -> str:
     """Counts only: the Actions log is public."""
     order = ["companies", r.READ, r.FAILED, r.BLOCKED, r.GONE, r.NEEDS_CLAUDE, "companies seeded",
+             "companies re-read silently (careers page changed)",
+             "companies re-read silently (role ids changed)",
              "roles open", "roles checked", "roles to check again", "roles sent to check by hand",
              "roles dropped (ad unreadable)",
              "new roles", "instant alerts", "roles in digest"]
