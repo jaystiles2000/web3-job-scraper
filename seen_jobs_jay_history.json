@@ -1,0 +1,302 @@
+{
+  "job::accountexecutive::squads": {
+    "first_seen": "2026-05-19",
+    "ats": "ashby:squads:b3a58540-1280-4261-85b3-229a80997831"
+  },
+  "job::aiengineer::phantom": {
+    "first_seen": "2026-10-28",
+    "ats": "ashby:phantom:f4fcc35e-bdc0-498b-a5f0-ac553d146531"
+  },
+  "job::blockchainengineeriiprotocols::chainalysis": {
+    "first_seen": "2026-12-16",
+    "ats": "ashby:chainalysis-careers:c46d0677-78e6-4f5a-b90d-7e9c9fa837c9"
+  },
+  "job::businessdevelopmentrepresentative::squads": {
+    "first_seen": "2026-05-19",
+    "ats": "ashby:squads:6a8dd1d6-f326-429e-a818-ff3ff570bf21"
+  },
+  "job::campusfulltimecryptoresearcher2026ldn::jumpcrypto": {
+    "first_seen": "2026-05-19",
+    "ats": "greenhouse:jumpcrypto:7374012"
+  },
+  "job::communitymanagerkorea::aptoslabs": {
+    "first_seen": "2026-05-14",
+    "ats": "greenhouse:aptoslabs:4686651005"
+  },
+  "job::connectwitha16zcryptotalentteam::a16zcrypto": {
+    "first_seen": "2026-05-14",
+    "ats": "ashby:a16z-crypto:2dc6805f-6966-4d40-95a5-7feb29e3be4e"
+  },
+  "job::copywriter::phantom": {
+    "first_seen": "2026-11-10",
+    "ats": "ashby:phantom:18e009e5-0c76-45e2-85ae-dc5726849c0d"
+  },
+  "job::creativeoperationsmanager::phantom": {
+    "first_seen": "2026-12-02",
+    "ats": "ashby:phantom:d64dd80a-8745-482e-9da3-797cf51b003b"
+  },
+  "job::datascientistaidatallmspecialist::eclipse": {
+    "first_seen": "2026-05-29",
+    "ats": "greenhouse:eclipse:4981191008"
+  },
+  "job::directortotalrewards::chainalysis": {
+    "first_seen": "2026-05-14",
+    "ats": "ashby:chainalysis-careers:a2e870fc-7b7c-4593-816b-9f8ae921959d"
+  },
+  "job::dontseeaperfectfit::syndica": {
+    "first_seen": "2026-05-19",
+    "ats": "ashby:syndica:3bb5b2f3-bf8b-4774-8add-491e7106798f"
+  },
+  "job::engineeringparadigmportfolio::paradigm": {
+    "first_seen": "2026-05-14",
+    "ats": "ashby:paradigm:2c506a66-05c2-4df0-a1ae-751f44b08ce0"
+  },
+  "job::enterpriseaccountexecutivefinancialinstitutions::chainalysis": {
+    "first_seen": "2026-05-14",
+    "ats": "ashby:chainalysis-careers:8b0b12e7-1ae0-4cff-8713-8b95fc779bb1"
+  },
+  "job::enterpriseaccountexecutivefintech::chainalysis": {
+    "first_seen": "2026-05-14",
+    "ats": "ashby:chainalysis-careers:2248dd3f-63a7-4bb8-815b-72d9095c628e"
+  },
+  "job::forwarddeployedengineer::blockstream": {
+    "first_seen": "2026-12-16",
+    "ats": "ashby:blockstream:5dc8fec2-3a59-4a5b-9ad7-f44bcd1163a4"
+  },
+  "job::fullstackengineerdataplatform::helius": {
+    "first_seen": "2026-12-02",
+    "ats": "ashby:helius:b021b28c-916f-4cbd-b95c-7944a95484f5"
+  },
+  "job::fullstacksoftwareengineer::blockstream": {
+    "first_seen": "2026-12-16",
+    "ats": "ashby:blockstream:e91bb200-dcfe-4fbc-99c2-971d9bebf06a"
+  },
+  "job::gmaiecosystem::solanafoundation": {
+    "first_seen": "2026-07-07",
+    "ats": "ashby:solana-foundation:1dc31c3e-1f5f-47d0-8e01-d95e396e7119"
+  },
+  "job::growthmarketingmanagerlifecycle::phantom": {
+    "first_seen": "2026-08-12",
+    "ats": "ashby:phantom:7d8ded79-dc7c-4129-8f46-42f0405713ed"
+  },
+  "job::growthparadigmportfolio::paradigm": {
+    "first_seen": "2026-05-14",
+    "ats": "ashby:paradigm:80eee80a-aecb-4888-b219-fba7b99dcb1b"
+  },
+  "job::headofenterprisegtmshelbyplatform::aptoslabs": {
+    "first_seen": "2026-05-14",
+    "ats": "greenhouse:aptoslabs:4645494005"
+  },
+  "job::headofsecurity::helius": {
+    "first_seen": "2026-11-02",
+    "ats": "ashby:helius:5256ef0f-55d0-4a1f-9696-edd6fe56bf1e"
+  },
+  "job::informationsecurityengineerproduct::aptoslabs": {
+    "first_seen": "2026-05-14",
+    "ats": "greenhouse:aptoslabs:4650606005"
+  },
+  "job::institutionalgrowthleadgreaterchina::solanafoundation": {
+    "first_seen": "2026-05-14",
+    "ats": "ashby:solana-foundation:bf30f9d1-0ca5-4ebd-82ba-a9be712e9a89"
+  },
+  "job::institutionalgrowthmarketinglead::solanafoundation": {
+    "first_seen": "2026-09-17",
+    "ats": "ashby:solana-foundation:96621a65-9971-4525-9f8e-257d26bf7061"
+  },
+  "job::juniorbranddesigner::phantom": {
+    "first_seen": "2026-12-02",
+    "ats": "ashby:phantom:e9b7f265-ea29-40f9-91df-f38950d64526"
+  },
+  "job::juniorsolutionsarchitect::blockstream": {
+    "first_seen": "2026-12-16",
+    "ats": "ashby:blockstream:4b0ce32c-7523-4954-ab07-80d7eb40a67f"
+  },
+  "job::newmediamanagersocialandcommunitygrowth::solanafoundation": {
+    "first_seen": "2026-09-17",
+    "ats": "ashby:solana-foundation:7f5050ef-6e46-42c8-93ab-668d8fd55837"
+  },
+  "job::peopleoperationsadvisor::magiceden": {
+    "first_seen": "2026-12-09",
+    "ats": "ashby:magiceden:15a380c4-4ffc-413c-82bc-d0f44f15a309"
+  },
+  "job::peopleopsgeneralist::helius": {
+    "first_seen": "2026-12-02",
+    "ats": "ashby:helius:fbe6a0fa-e4b1-4d3f-857c-01be00738d5f"
+  },
+  "job::productdesigner::phantom": {
+    "first_seen": "2026-11-10",
+    "ats": "ashby:phantom:0844373f-aecc-4290-bd1e-159d15b29ae2"
+  },
+  "job::productowner::blockstream": {
+    "first_seen": "2026-12-16",
+    "ats": "ashby:blockstream:4cf529b6-ea59-46b0-a95d-7e2afbd5d02e"
+  },
+  "job::proposeyourdreamjob::jito": {
+    "first_seen": "2026-05-19",
+    "ats": "lever:jito:569d8044-ec9c-464c-875c-c64bb4b93cf2"
+  },
+  "job::quantitativeresearcher::monadfoundation": {
+    "first_seen": "2026-05-14",
+    "ats": "ashby:monad.foundation:23337fd9-9525-4a0f-9b71-0f47f9dadec4"
+  },
+  "job::researchmanager::syndica": {
+    "first_seen": "2026-05-19",
+    "ats": "ashby:syndica:1e21d4e9-a888-45ef-95a6-1aeb76b5c5a9"
+  },
+  "job::revenuegrowthmanagerb2bsales::syndica": {
+    "first_seen": "2026-05-19",
+    "ats": "ashby:syndica:27ff63f6-a750-4028-b3ac-fd11388ba6ab"
+  },
+  "job::rustsimplicitymaintainer::blockstream": {
+    "first_seen": "2026-05-19",
+    "ats": "ashby:blockstream:6d5c33ed-e473-4e1f-a19e-cde337d66eaa"
+  },
+  "job::securityarchitect::blockstream": {
+    "first_seen": "2026-12-16",
+    "ats": "ashby:blockstream:5944eb5a-4d26-459d-9de9-d8ba5f12cd62"
+  },
+  "job::securityengineer::mystenlabs": {
+    "first_seen": "2026-12-16",
+    "ats": "ashby:mystenlabs:eb26b54f-bd8c-4bcb-ab5a-a9aafad09960"
+  },
+  "job::seniorbackendengineerdataplatform::helius": {
+    "first_seen": "2026-11-25",
+    "ats": "ashby:helius:fff1e597-ca3c-48aa-a171-d68c624419da"
+  },
+  "job::seniorblockchainengineerprotocols::chainalysis": {
+    "first_seen": "2026-12-16",
+    "ats": "ashby:chainalysis-careers:9446c281-6889-48e6-9719-689d83d0c64d"
+  },
+  "job::seniorblockchainsecurityengineer::rainfi": {
+    "first_seen": "2026-12-16",
+    "ats": "ashby:rain:aa39ee38-a16f-4538-9137-fa517c66fd6b"
+  },
+  "job::seniorengineerbackenddataplatform::phantom": {
+    "first_seen": "2026-11-12",
+    "ats": "ashby:phantom:b7d0a7f7-c1d0-43c3-936f-c97ff46ee72e"
+  },
+  "job::seniorgrowthproductmanagerainative::magiceden": {
+    "first_seen": "2026-09-16",
+    "ats": "ashby:magiceden:1bde0a10-11c5-4b21-8cef-983e77eb3722"
+  },
+  "job::seniorplatformengineerinfrastructure::helius": {
+    "first_seen": "2026-11-25",
+    "ats": "ashby:helius:ef6939bf-2f91-44fb-ae32-df9ba9272dc3"
+  },
+  "job::seniorproductmanagerblockchain::rainfi": {
+    "first_seen": "2026-12-16",
+    "ats": "ashby:rain:f2b4722b-7c9c-4053-9fdd-f04e2cba1ff7"
+  },
+  "job::seniorproductmanagerpredictionmarkets::phantom": {
+    "first_seen": "2026-11-14",
+    "ats": "ashby:phantom:48fdd46b-c061-4b27-925a-fd54616f75c9"
+  },
+  "job::seniorsecurityengineerdefi::mystenlabs": {
+    "first_seen": "2026-12-16",
+    "ats": "ashby:mystenlabs:cd2d17ec-46a7-4f25-a5fe-aa9c51ff11b1"
+  },
+  "job::seniorsecurityresearcher::chainalysis": {
+    "first_seen": "2026-12-16",
+    "ats": "ashby:chainalysis-careers:434a8589-184b-4e2e-bc70-0db248e1cee7"
+  },
+  "job::seniorsmartcontractengineer::uniswap": {
+    "first_seen": "2026-05-14",
+    "ats": "ashby:uniswap:9a047e27-54dd-44df-9c0c-4ca6bc2d57bf"
+  },
+  "job::seniorsoftwareengineerfrontend::phantom": {
+    "first_seen": "2026-05-14",
+    "ats": "ashby:phantom:e7b83c02-55c2-4037-9209-93deb3b7492c"
+  },
+  "job::seniorsoftwareengineerplatforminfrastructure::aptoslabs": {
+    "first_seen": "2026-10-02",
+    "ats": "greenhouse:aptoslabs:4706563005"
+  },
+  "job::seniorsoftwareengineertradinginfrastructure::aptoslabs": {
+    "first_seen": "2026-10-02",
+    "ats": "greenhouse:aptoslabs:4720881005"
+  },
+  "job::seniorsoftwareengineerzigrust::syndica": {
+    "first_seen": "2026-05-19",
+    "ats": "ashby:syndica:15ab4e32-0f32-41a0-b8b0-16b6518158e9"
+  },
+  "job::seniortechnicalproductmanager::nomicfoundation": {
+    "first_seen": "2026-05-14",
+    "ats": "ashby:nomic.foundation:091981e1-a6d9-456f-8e9d-5af1d3a4236d"
+  },
+  "job::socialmediamanagerdicey::magiceden": {
+    "first_seen": "2026-11-12",
+    "ats": "ashby:magiceden:151936d8-8991-4640-b5c5-8f03777aaa5d"
+  },
+  "job::softwareengineerbackendtrading::phantom": {
+    "first_seen": "2026-05-14",
+    "ats": "ashby:phantom:d8ee7f59-0f80-437f-908e-bfe603cb078a"
+  },
+  "job::softwareengineerblockchaindistributedsystems::blockstream": {
+    "first_seen": "2026-12-16",
+    "ats": "ashby:blockstream:c9b689fc-cb3a-41c3-a465-11169d251326"
+  },
+  "job::softwareengineerenterprisecustody::blockstream": {
+    "first_seen": "2026-12-16",
+    "ats": "ashby:blockstream:5da66738-0b81-4015-b3c7-c0326a8ffc76"
+  },
+  "job::softwareengineerevm::rainfi": {
+    "first_seen": "2026-12-16",
+    "ats": "ashby:rain:2e5bcf13-fadd-4b4f-a079-1535b9615aa5"
+  },
+  "job::softwareengineerpaymentsproductlead::aptoslabs": {
+    "first_seen": "2026-10-02",
+    "ats": "greenhouse:aptoslabs:4720917005"
+  },
+  "job::solanaprogramengineer::solanafoundation": {
+    "first_seen": "2026-05-14",
+    "ats": "ashby:solana-foundation:6be29283-a2e0-48f4-b388-d06f48e240b3"
+  },
+  "job::solutionsarchitect::blockstream": {
+    "first_seen": "2026-12-16",
+    "ats": "ashby:blockstream:702c6c65-c38d-4c80-98e9-a4e42afddc1b"
+  },
+  "job::solutionsengineer::helius": {
+    "first_seen": "2026-06-10",
+    "ats": "ashby:helius:e98b2c54-2baa-4bc5-8bd8-eb5b1b35b910"
+  },
+  "job::solutionsengineerjapan::oplabs": {
+    "first_seen": "2026-05-14",
+    "ats": "ashby:oplabs:86f3dd6e-f750-43a2-b2c2-a02950e4be91"
+  },
+  "job::staffbackendengineerdataplatform::helius": {
+    "first_seen": "2026-11-25",
+    "ats": "ashby:helius:2548cac4-348b-4103-8f8c-79c510fbd009"
+  },
+  "job::staffdatascientist::phantom": {
+    "first_seen": "2026-11-09",
+    "ats": "ashby:phantom:2152bd2d-cdf8-418e-9c03-eae970e630a2"
+  },
+  "job::staffdevopsengineerplatform::phantom": {
+    "first_seen": "2026-08-15",
+    "ats": "ashby:phantom:1ddd1eb8-9b2d-4f2a-9e70-4f76bb764e7f"
+  },
+  "job::staffengineerfullstacktrustsafetyrisk::phantom": {
+    "first_seen": "2026-09-22",
+    "ats": "ashby:phantom:5198c911-6232-493d-bf14-41a13e713b99"
+  },
+  "job::staffplatformsecurityengineersecurity::phantom": {
+    "first_seen": "2026-09-17",
+    "ats": "ashby:phantom:504baea1-48c7-458d-9f45-36e24dbf7035"
+  },
+  "job::staffproductsecurityengineersecurity::phantom": {
+    "first_seen": "2026-09-22",
+    "ats": "ashby:phantom:7a9e300a-14bd-489f-aad8-7d1360941e80"
+  },
+  "job::staffthreatdetectionengineer::chainalysis": {
+    "first_seen": "2026-05-14",
+    "ats": "ashby:chainalysis-careers:46e87d8f-0232-47bc-8c86-721e6928cbfd"
+  },
+  "job::uxresearcher::phantom": {
+    "first_seen": "2026-11-07",
+    "ats": "ashby:phantom:0c422449-5b05-41ee-a000-0d5c04f78bea"
+  },
+  "job::web3securityengineer::skymavis": {
+    "first_seen": "2026-05-14",
+    "ats": "ashby:skymavis:4b58a7cf-538a-44c7-908b-da8918348efb"
+  }
+}
