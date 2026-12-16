@@ -170,11 +170,13 @@ class Tab:
         self.ws.update(range_name="A1", values=rows, value_input_option="RAW")
 
     def update_cells(self, row: int, changes: dict) -> None:
+        """A row's changes in one request. Google allows 60 writes a minute,
+        and one request per cell went past that (16 Dec 2026)."""
         header = self._header or self._ensure_header(self.ws.get_all_values())
-        for col, value in changes.items():
-            if col in header:
-                self.ws.update(range_name=_a1(row, header.index(col) + 1), values=[[str(value)]],
-                               value_input_option="RAW")
+        data = [{"range": _a1(row, header.index(col) + 1), "values": [[str(value)]]}
+                for col, value in changes.items() if col in header]
+        if data:
+            self.ws.batch_update(data, raw=True)
 
 
 def _ensure_cols(ws, needed: int) -> None:
@@ -411,7 +413,11 @@ def open_sheet(env=os.environ) -> Sheet | None:
     if not key_json.strip() or not sheet_id:
         return None
     import gspread
-    client = gspread.service_account_from_dict(json.loads(key_json))
+    from gspread.http_client import BackOffHTTPClient
+    # Google allows 60 reads and 60 writes a minute. Past that it answers
+    # "too many requests", and this client waits (2, 4, 8 seconds and so on,
+    # up to about 4 minutes in all) and tries again, instead of stopping.
+    client = gspread.service_account_from_dict(json.loads(key_json), http_client=BackOffHTTPClient)
     return Sheet(client.open_by_key(sheet_id))
 
 

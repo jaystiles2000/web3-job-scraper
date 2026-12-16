@@ -320,3 +320,39 @@ def test_sync_log_line_has_counts_only(capsys, monkeypatch):
     out = capsys.readouterr().out
     assert "Bolt" not in out and "Quill" not in out and "DeFi" not in out
     assert "1 Clients tab sectors filled" in out
+
+
+def test_a_row_is_written_in_one_request():
+    """Google allows 60 writes a minute. One request per cell went past that
+    on a big run (16 Dec 2026), so a row's changes go in one request."""
+    book = FakeSpreadsheet()
+    s = sh.Sheet(book)
+    sh.merge_targets(s, [("target list", ["Nova", "Kite"])])
+    ws = book.tabs["Targets"]
+    ws.calls.clear()
+    s.update_target("Nova", {"Careers URL": "https://jobs.ashbyhq.com/nova", "Platform": "Ashby",
+                             "How read": "API", "Confidence": "high", "Status": "watching"})
+    assert [c for c in ws.calls if c[0] == "batch_update"] == [("batch_update", 5)]
+    row = next(r for r in s.targets().records() if r["Company"] == "Nova")
+    assert (row["Platform"], row["Status"]) == ("Ashby", "watching")
+    ws.calls.clear()
+    s.update_target("Nova", {"Platform": "Ashby"})               # nothing changed, nothing written
+    assert not [c for c in ws.calls if c[0] == "batch_update"]
+
+
+def test_the_sheet_is_opened_with_a_client_that_waits_and_retries(monkeypatch):
+    import types
+    seen = {}
+    http = types.ModuleType("gspread.http_client")
+    http.BackOffHTTPClient = type("BackOffHTTPClient", (), {})
+    gs = types.ModuleType("gspread")
+    gs.http_client = http
+
+    def from_dict(info, http_client=None):
+        seen["client"] = http_client
+        return types.SimpleNamespace(open_by_key=lambda key: FakeSpreadsheet())
+    gs.service_account_from_dict = from_dict
+    monkeypatch.setitem(sys.modules, "gspread", gs)
+    monkeypatch.setitem(sys.modules, "gspread.http_client", http)
+    assert sh.open_sheet({"GOOGLE_SERVICE_ACCOUNT_JSON": "{}", "SHEET_ID": "abc"}) is not None
+    assert seen["client"] is http.BackOffHTTPClient
