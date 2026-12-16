@@ -766,9 +766,10 @@ def check_job_boards(sheet, today: str, index_fn=None) -> tuple[dict, dict, dict
             if group:
                 groups.setdefault(group, []).append(company)
             continue
-        # No match. Rows that need Jay are labelled with the reason either way.
+        # No match. Rows that need Jay are labelled with the reason either way,
+        # and listed for Jay only on the run that labels them, not every run.
         ev = row.get("Evidence") or ""
-        if kind == NEEDS_JAY:
+        if kind == NEEDS_JAY and label_needs_jay(ev) != ev:
             ev = label_needs_jay(ev)
             needs[company] = needs_jay_reason(ev)
         if not failed:
@@ -1050,7 +1051,9 @@ def main() -> int:
         sheet.write_test_run([summary(counts, named, os.environ.get("SHEET_ID", ""))], fresh=True)
         print("Dry run: summary written to the Sheet's Test run tab, nothing sent")
         return 0
-    if any(n for s, n in counts.items() if s != "left for next run"):
+    # Boards that couldn't be read are worth knowing about, but not worth a
+    # message on their own: those rows are simply tried again next run.
+    if any(n for s, n in counts.items() if s not in ("left for next run", "job boards unreadable")):
         from send_telegram import send_chunked
         token, chat = os.environ.get("TELEGRAM_TOKEN", ""), os.environ.get("TELEGRAM_CHAT_ID", "")
         try:

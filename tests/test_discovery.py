@@ -468,8 +468,23 @@ def test_unreadable_boards_leave_rows_to_try_again(net, monkeypatch):
     assert counts["job boards unreadable"] == 1 and counts["found on a job board"] == 3
     assert rows["Fern"]["Evidence"] == ""                      # not marked, so tried again
     assert rows["Quill"]["Evidence"].startswith("Needs you: ")  # the reason goes on either way
-    d.run(s, "2026-12-16")
+    counts, named = d.run(s, "2026-12-16")
     assert len(calls) == 2
+    # Tried again, but nothing changed, so Jay isn't sent the same list again.
+    assert counts == {"job boards unreadable": 1, "left for next run": 0}
+    assert not any(k.startswith(d.NEEDS_JAY) for k in named)
+
+
+def test_unreadable_boards_alone_send_no_message(monkeypatch):
+    s = _board_sheet()
+    monkeypatch.setattr(d, "run", lambda sheet: ({"job boards unreadable": 7, "left for next run": 0}, {}))
+    monkeypatch.setattr(sh, "open_sheet", lambda: s)
+    monkeypatch.delenv("BD_WATCHER_DRY_RUN", raising=False)
+    monkeypatch.setenv("TELEGRAM_TOKEN", "t")
+    monkeypatch.setenv("TELEGRAM_CHAT_ID", "c")
+    import send_telegram
+    monkeypatch.setattr(send_telegram, "send_chunked", lambda *a: pytest.fail("nothing new, so nothing sent"))
+    assert d.main() == 0
 
 
 def test_website_from_jobs_solana_com_without_roles_is_checked(net, monkeypatch):
