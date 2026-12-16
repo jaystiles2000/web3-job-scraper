@@ -90,7 +90,10 @@ The Sheet has an **About** tab explaining every column. In short:
      there has exactly the same name (also "check").
    - The listing is read through the company's own job platform when all
      its ads there point to one board. Otherwise the board's page for that
-     company is read, which has every role in one place.
+     company is read, which has every role in one place. When an ad sits on
+     the company's own site, the Solana or Rust check reads the board's
+     copy of it first, then the company's page. Alerts link to the
+     company's own ad.
    - Watched companies whose own page waits for the Claude step, or whose
      ads on the board sit on another job board (they moved, or have two),
      are read from the board's listing instead. Pages Jay confirmed are

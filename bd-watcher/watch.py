@@ -152,6 +152,9 @@ def matches_jay(company: str, job: dict) -> bool | None | str:
             "location": job.get("location", ""), "posted_at": job.get("posted_at", "")}
     if job.get("apply_url"):
         item["apply_url"] = job["apply_url"]
+    if job.get("board_copy"):
+        # Read the job board's copy of the ad first, then the company's own page.
+        item["url"], item["apply_url"] = job["board_copy"], job["url"]
     with r.quiet():
         decision, reason = w.jay_evaluate(item)
     if decision is None and "budget" in reason:

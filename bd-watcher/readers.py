@@ -325,9 +325,17 @@ def _getro_board(url: str):
     jobs = []
     for item in records:
         job = w._getro_record_to_job(item, "a job board", origin + "/jobs")
-        if job:
-            jobs.append(_job(job["title"], job.get("apply_url") or job["url"], job.get("posted_at"),
-                             job.get("location"), external_id=item.get("id")))
+        if not job:
+            continue
+        original = job.get("apply_url") or job["url"]
+        one = _job(job["title"], original, job.get("posted_at"), job.get("location"), external_id=item.get("id"))
+        if one and original != job["url"] and not w._ats_match(original):
+            # The company's own page often can't be read, but the board
+            # usually keeps a copy of the ad. The Solana/Rust check reads
+            # that copy first, as the daily feed does. Ads on Ashby,
+            # Greenhouse or Lever are read there directly.
+            one["board_copy"] = job["url"]
+        jobs.append(one)
     return Result(READ, _clean_list(jobs))
 
 

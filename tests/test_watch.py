@@ -1,5 +1,6 @@
 """BD watcher (step 2): reading careers pages and alerting on new roles.
 Fake internet, fake Sheet, made-up companies."""
+import json
 import re
 import sys
 from pathlib import Path
@@ -389,17 +390,41 @@ def _ad(org, name, job_id, title, url):
 
 def test_job_board_listing_reads_only_that_company(net, monkeypatch):
     monkeypatch.setattr(d, "BOARD_DELAY", 0)
-    nova = [_ad(7, "Nova", 100 + i, f"Rust Engineer {i}", f"https://jobs.ashbyhq.com/nova/{i}") for i in range(23)]
+    nova = [_ad(7, "Nova", 100 + i, f"Rust Engineer {i}", f"https://jobs.ashbyhq.com/nova/0b6a7c1e-1111-4a2b-9c3d-{i:012d}")
+            for i in range(23)]
     other = [_ad(8, "Kite", 900, "Solana Engineer", "https://jobs.lever.co/kite/900")]
     # A board whose search ignores the company filter: other companies' roles must still stay out.
     net.getro_board(SOL, "858", [], {7: nova, 8: other}, ignore_filter=True)
     res = r.read_row(row("Nova", f"{SOL}/jobs?organization.id=7", how="Getro board", platform="Getro board"))
     assert res.status == r.READ and len(res.jobs) == 23
-    assert res.jobs[0]["url"] == "https://jobs.ashbyhq.com/nova/0"          # the original ad
+    assert res.jobs[0]["url"] == "https://jobs.ashbyhq.com/nova/0b6a7c1e-1111-4a2b-9c3d-000000000000"   # the original ad
     assert res.jobs[0]["external_id"] == "100" and res.jobs[0]["posted_at"] == "2025-12-15"
+    assert "board_copy" not in res.jobs[0]          # Ashby ads are read on Ashby
     bodies = [b for u, b in net.posted if u.endswith("/search/jobs")]
     assert [b["page"] for b in bodies] == [0, 1, 2]     # until a page comes back empty
     assert bodies[0]["filters"] == {"organization.id": [7]}
+
+
+def _board_copy_page(job_id, org, name, description, original):
+    data = {"props": {"pageProps": {"job": {"id": job_id, "title": "Protocol Engineer", "url": original,
+                                            "description": description, "created_at": 1765800000,
+                                            "organization": {"id": org, "slug": name.lower(), "name": name}}}}}
+    return f'<html><script id="__NEXT_DATA__" type="application/json">{json.dumps(data)}</script></html>'
+
+
+def test_an_ad_the_company_page_hides_is_read_from_the_boards_copy(net, monkeypatch):
+    monkeypatch.setattr(d, "BOARD_DELAY", 0)
+    own = "https://nova.example/careers/protocol-engineer"
+    net.getro_board(SOL, "858", [], {7: [_ad(7, "Nova", 300, "Protocol Engineer", own)]})
+    net.add_html(f"{SOL}/companies/nova/jobs/300-role",
+                 _board_copy_page(300, 7, "Nova", "<p>You will write Solana programs.</p>", own))
+    res = r.read_row(row("Nova", f"{SOL}/jobs?organization.id=7", how="Getro board", platform="Getro board"))
+    ad = res.jobs[0]
+    assert ad["url"] == own                                       # Jay still gets the company's own link
+    assert ad["board_copy"] == f"{SOL}/companies/nova/jobs/300-role"
+    # The company's own page answers 404 here, so only the board's copy can decide.
+    assert watch.matches_jay("Nova", ad) is True
+    assert watch.matches_jay("Nova", {k: v for k, v in ad.items() if k != "board_copy"}) is None
 
 
 def test_job_board_link_without_a_company_fails_cleanly(net):
