@@ -53,11 +53,15 @@ jobs:
         #  - the Patch app can pull the latest Jay digest from raw.github
         #  - dedup state for every profile survives between runs
         # No-op if nothing changed.
+        # feed_state.json only exists once the feed has read every old ad,
+        # so it is added only when it's there. Naming a missing file makes
+        # git stop, and then nothing at all is saved (16 Dec 2026).
         if: always()
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add jobs_digest*.txt seen_jobs*.json feed_state.json
+          git add jobs_digest*.txt seen_jobs*.json
+          if [ -f feed_state.json ]; then git add feed_state.json; fi
           if git diff --staged --quiet; then
             echo "Nothing to commit"
             exit 0
