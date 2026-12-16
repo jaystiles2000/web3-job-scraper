@@ -23,7 +23,13 @@ After the pause, in this order:
 1. The monthly cost of the Claude step (reading the careers pages that wait for it), worked out from the real runs.
 2. The job board audit report (report only, no code changes).
 
-Jay will bring a batch of fixes from the real alerts at the same time.
+Jay will bring a batch of fixes from the real alerts at the same time. One fix is already agreed for that batch:
+
+- **Remember careers pages Jay rejected** (Jay, 16 Dec). On 16 Dec Jay checked every "needs Jay" row. Where the guess was wrong and he found no careers page, he deleted the Careers URL. At the 30-day recheck, `discover()` would suggest the same wrong page again. The fix:
+  - The finder keeps the page it suggested for each row.
+  - A page Jay deleted or replaced is never suggested again for that company.
+  - The rows he already cleared become "no careers page", with "Jay checked, no careers page" in Evidence.
+  - Job board lookups and the monthly recheck keep running, so a real page or listing that appears later is still found.
 
 ## What's in this repo
 
@@ -148,7 +154,7 @@ Never exclude anyone automatically.
 - Rows with no careers page, no website, a bot check or "needs Jay" are looked up on the job boards the feed already reads, jobs.solana.com first. A listing with open roles becomes the careers source.
 - Same website means high confidence. Same exact name alone means "check": watched, its alerts say so, and Jay confirms it, because two companies can share a name.
 - A missing website is filled in from jobs.solana.com when a company there has exactly the same name (also "check").
-- "Needs Jay" rows: Evidence starts with the reason, so Jay can sort by it, and the Careers URL holds the best guess. Each one is listed in Jay's Telegram summary once, on the run that sorts it, not on every run.
+- "Needs Jay" rows: Evidence starts with the reason, so Jay can sort by it, and the Careers URL holds the best guess. Each one is listed in Jay's Telegram summary once, on the run that sorts it, not on every run. A page Jay pastes into a "needs Jay" row only counts once he sets Confidence to "confirmed by Jay". Until then the finder ignores it and could replace it at the recheck.
 - A listing whose ads all point to one job board with a public feed (Ashby, Greenhouse and so on) is read there. Otherwise the job board's page for that company is read. Watched companies whose own page waits for the Claude step, or whose ads sit on another job board, move to the board's listing. Pages Jay confirmed never move.
 - When an ad sits on the company's own site, the Solana or Rust check reads the job board's copy first, then the company's page. Alerts link to the company's own ad.
 - When a company's careers page changes, the watcher reads it silently once, like a first read, so its open roles aren't sent again as new.
