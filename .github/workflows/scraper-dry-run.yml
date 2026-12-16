@@ -27,7 +27,7 @@ jobs:
 
       - name: Install dependencies
         run: |
-          pip install requests beautifulsoup4 feedparser lxml playwright pytest
+          pip install requests pyyaml beautifulsoup4 feedparser lxml playwright pytest
           python -m playwright install --with-deps chromium
 
       - name: Offline tests
