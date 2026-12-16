@@ -98,14 +98,16 @@ ABOUT_TEXT = [
     ["Add a target by typing its name in a new row. To remove a target, delete its row."],
     ["Current, mine and lapsed clients are added here by themselves. Past clients are added when one of their roles reaches your feed."],
     ["The watcher finds its website and careers page by itself on its next run, and fills in the other columns."],
-    ["Confidence: high or medium rows are watched. Uncertain rows are not watched until you check them."],
+    ["Confidence: high, medium and check rows are watched. Uncertain rows are not watched until you check them."],
+    ["Confidence 'check': matched on name alone, and names can clash. Its alerts say so. If it's the right company, set Confidence to 'confirmed by Jay'. If not, set Status to 'off' or paste the right careers page and clear Status."],
     ["Found a careers page the watcher missed (Status 'no careers page' or 'website not found')? Paste it into Careers URL. The next run checks it and starts watching."],
     ["Status 'website not found': you can add the Website instead, and the next run looks for the careers page."],
-    ["Status 'needs Jay': if the Careers URL is right, set Confidence to 'confirmed by Jay'. If it's wrong, paste the right one first, then set Confidence."],
+    ["Status 'needs Jay': Evidence starts with the reason, so sorting the Evidence column groups them. The Careers URL is the best guess. If it's right, set Confidence to 'confirmed by Jay'. If it's wrong, paste the right one first, then set Confidence."],
     ["Any other change to a row (a new careers page for a company already watched or blocked): clear its Status cell too, so the next run checks it again."],
     ["On a row marked 'confirmed by Jay' the watcher never changes Website, Careers URL or Confidence."],
     ["To stop watching a company, set its Status here to 'off'. Deleting a current client's row doesn't stick, because current clients are always added back."],
     ["Status 'no careers page' is rechecked monthly. Status 'blocked' means a bot check, which is never bypassed."],
+    ["Rows with no careers page, no website, a bot check or needing you are also looked up on jobs.solana.com and the VC job boards the feed reads. If one lists roles there, it's watched there. A missing website is filled in from jobs.solana.com when a company has exactly the same name there (marked 'check')."],
     ["Jay's notes is yours. The watcher never writes in it."],
     [""],
     ["Sector (Clients and Targets tabs) is yours too. It was filled once from your Company_Sectors file where the name matched exactly. Blank means no match. Fill or change it by hand. The watcher never writes in it again."],
@@ -168,11 +170,13 @@ class Tab:
         self.ws.update(range_name="A1", values=rows, value_input_option="RAW")
 
     def update_cells(self, row: int, changes: dict) -> None:
+        """A row's changes in one request. Google allows 60 writes a minute,
+        and one request per cell went past that (16 Dec 2026)."""
         header = self._header or self._ensure_header(self.ws.get_all_values())
-        for col, value in changes.items():
-            if col in header:
-                self.ws.update(range_name=_a1(row, header.index(col) + 1), values=[[str(value)]],
-                               value_input_option="RAW")
+        data = [{"range": _a1(row, header.index(col) + 1), "values": [[str(value)]]}
+                for col, value in changes.items() if col in header]
+        if data:
+            self.ws.batch_update(data, raw=True)
 
 
 def _ensure_cols(ws, needed: int) -> None:
@@ -331,17 +335,22 @@ class Sheet:
         first, so a row Jay moved or sorted is still found by name. Never
         touches Jay's columns, and on confirmed rows only how to read it."""
         tab = self.targets()
-        key = normalise_company(company)
-        for rec in tab.records():
-            if normalise_company(rec.get("Company", "")) != key:
-                continue
-            allowed = {k: v for k, v in changes.items() if k not in JAY_ONLY_COLUMNS}
-            if rec.get("Confidence", "").strip().lower() == CONFIRMED.lower():
-                allowed = {k: v for k, v in allowed.items() if k in CONFIRMED_ROW_COLUMNS}
-            changed = {k: v for k, v in allowed.items() if str(rec.get(k, "")) != str(v)}
-            tab.update_cells(rec["_row"], changed)
-            return True
-        return False
+        records = tab.records()
+        # The exact name first, so "Nova Labs" and "Nova Foundation" never
+        # write over each other's rows. The looser match (which drops words
+        # like Labs and Foundation) is only the fallback.
+        exact, key = exact_company_key(company), normalise_company(company)
+        rec = next((r for r in records if exact and exact_company_key(r.get("Company", "")) == exact), None)
+        if rec is None:
+            rec = next((r for r in records if key and normalise_company(r.get("Company", "")) == key), None)
+        if rec is None:
+            return False
+        allowed = {k: v for k, v in changes.items() if k not in JAY_ONLY_COLUMNS}
+        if rec.get("Confidence", "").strip().lower() == CONFIRMED.lower():
+            allowed = {k: v for k, v in allowed.items() if k in CONFIRMED_ROW_COLUMNS}
+        changed = {k: v for k, v in allowed.items() if str(rec.get(k, "")) != str(v)}
+        tab.update_cells(rec["_row"], changed)
+        return True
 
 
     def fill_sectors(self) -> dict | None:
@@ -409,7 +418,11 @@ def open_sheet(env=os.environ) -> Sheet | None:
     if not key_json.strip() or not sheet_id:
         return None
     import gspread
-    client = gspread.service_account_from_dict(json.loads(key_json))
+    from gspread.http_client import BackOffHTTPClient
+    # Google allows 60 reads and 60 writes a minute. Past that it answers
+    # "too many requests", and this client waits (2, 4, 8 seconds and so on,
+    # up to about 4 minutes in all) and tries again, instead of stopping.
+    client = gspread.service_account_from_dict(json.loads(key_json), http_client=BackOffHTTPClient)
     return Sheet(client.open_by_key(sheet_id))
 
 

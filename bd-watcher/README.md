@@ -64,31 +64,67 @@ The Sheet has an **About** tab explaining every column. In short:
 2. **Careers page**: a Careers or Jobs link on the company's own website,
    then the platform behind it (Ashby, Greenhouse, Lever, Workable,
    Teamtailor, Getro, Notion or custom). If the site has no link, job
-   boards named like the company are checked.
+   boards named like the company are checked, full name first ("Nova
+   Labs" tries nova-labs before nova, which can be another company).
 3. **Checking**: a board is only trusted if the company's own website links
    to it, the board's own website matches the company's, or its ads name the
    company and talk about crypto. Anything else is marked "needs Jay".
+   Its Evidence starts with the reason ("Needs you: ..."), so sorting the
+   Evidence column groups them, and the Careers URL holds the best guess
+   for Jay to confirm or correct.
 4. **No careers page** or **website not found**: rechecked monthly, or on
    the next run once Jay adds a careers page or website. Each Telegram
    summary names the companies with no careers page, so Jay can check by
    hand.
 5. **Bot checks and CAPTCHAs** are never bypassed. The row is marked
    blocked, with another route to try.
+6. **The job boards the feed reads** (jobs.solana.com first, then the VC
+   and ecosystem boards) are the other route. A row with no careers page,
+   no website, a bot check, or needing Jay is looked up there once:
+   - A listing with the **same website** and open roles is watched
+     (confidence high).
+   - A listing with **exactly the same name**, where one side has no
+     website, is watched too but marked **"check"**, because names can
+     clash. Its alerts say so. Jay confirms it or switches it off.
+   - A row with no website gets one from jobs.solana.com when a company
+     there has exactly the same name (also "check").
+   - The listing is read through the company's own job platform when all
+     its ads there point to one board. Otherwise the board's page for that
+     company is read, which has every role in one place. When an ad sits on
+     the company's own site, the Solana or Rust check reads the board's
+     copy of it first, then the company's page. Alerts link to the
+     company's own ad.
+   - Watched companies whose own page waits for the Claude step, or whose
+     ads on the board sit on another job board (they moved, or have two),
+     are read from the board's listing instead. Pages Jay confirmed are
+     never moved.
 
-Jay gets a Telegram summary listing the companies that need him.
+A company typed into the Targets tab twice is looked at once, from the
+first row. The copy gets "Listed twice" in Evidence so Jay can delete it.
+Names are matched exactly first, so "Nova Labs" and "Nova Foundation" are
+two companies with their own rows. Before 16 Dec 2026 the second one's
+results went into the first one's row, so a row mixed up that way is
+looked at again once.
+
+Jay gets a Telegram summary listing the companies that need him, grouped
+by reason.
 
 ## How watching works
 
-1. Only rows with Status "watching" and Confidence high, medium or
-   "confirmed by Jay" are read.
+1. Only rows with Status "watching" and Confidence high, medium, "check"
+   or "confirmed by Jay" are read. Alerts from a "check" row say "Matched
+   on name only, check it's the right company".
 2. **Cheapest way first**: the platform's public job feed (Ashby,
    Greenhouse, Lever, Workable and others), then the page's own job data
-   (Getro, RSS, JSON in the page). Pages that only list jobs as text need
+   (Getro, RSS, JSON in the page), or a job board's listing for the
+   company, read through the board's own search. Pages that only list jobs as text need
    the Claude step, which stays off until Jay approves its monthly cost.
    Until then those pages are only measured (size and how often they change)
    so the cost can be worked out.
 3. The first time a company is read, its current roles are remembered
-   silently. After that, only new roles are sent.
+   silently. After that, only new roles are sent. When a company's careers
+   page changes (moved to a job board, or Jay pastes a new one), it is read
+   silently once more, so its open roles aren't sent again.
 4. **Jay's rule first.** Every new role goes through the same Solana or
    Rust check as Jay's job feed, reading the full ad. Roles that don't
    match are remembered and never sent, so big clients only alert on

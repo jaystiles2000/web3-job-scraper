@@ -22,6 +22,8 @@ def net(web, monkeypatch):
     monkeypatch.setattr(d, "HOST_DELAY", 0)
     monkeypatch.setattr(d, "GITHUB_SEARCH_DELAY", 0)
     monkeypatch.setattr(d, "render", lambda url: None)
+    monkeypatch.setattr(d, "BOARD_DELAY", 0)
+    monkeypatch.setattr(d, "board_index", lambda: ([], 0))     # no job boards unless a test adds some
     web.add_json(GH_SEARCH, {"items": []})
     return web
 
@@ -263,7 +265,7 @@ def test_test_run_writes_the_summary_to_the_sheet_and_sends_nothing(monkeypatch,
     monkeypatch.setenv("BD_WATCHER_DRY_RUN", "1")
     monkeypatch.setenv("SHEET_ID", "abc")
     monkeypatch.setattr(d, "run", lambda sheet: ({d.WATCHING: 1, d.NEEDS_JAY: 1, "left for next run": 3},
-                                                 {d.WATCHING: ["Kite"], d.NEEDS_JAY: ["Nova & Co"]}))
+                                                 {d.WATCHING: ["Kite"], f"{d.NEEDS_JAY}: other": ["Nova & Co"]}))
     import send_telegram
     monkeypatch.setattr(send_telegram, "send_chunked", lambda *a: pytest.fail("a test run must not send"))
     s.write_test_run(["old message"], fresh=True)
@@ -274,3 +276,318 @@ def test_test_run_writes_the_summary_to_the_sheet_and_sends_nothing(monkeypatch,
     assert "Need you" in message and "Nova & Co" in message and "<b>" not in message
     out = capsys.readouterr().out
     assert "Test run tab" in out and "Nova" not in out
+
+
+# ---------------------------------------------------------------------------
+# The job boards the feed reads (Jay, 15 and 16 Dec 2026)
+# ---------------------------------------------------------------------------
+
+SOL = "https://jobs.solana.com"
+VC = "https://jobs.examplevc.com"
+BOARD_INDEX = d.board_index         # the real one: the net fixture swaps in an empty one
+
+
+def company(org, name, site, roles):
+    return {"id": org, "name": name, "domain": site, "active_jobs_count": roles, "slug": name.lower()}
+
+
+def ad(org, name, job_id, url, title="Rust Engineer"):
+    return {"id": job_id, "title": title, "slug": "role", "url": url,
+            "organization": {"id": org, "slug": name.lower(), "name": name}}
+
+
+def listing(board, org, name, site, roles, origin=SOL):
+    return d.BoardCompany(board, origin, "858", org, name, site, roles)
+
+
+def test_board_index_reads_every_page_and_counts_unreadable_boards(net):
+    companies = [company(100 + i, f"Co {i}", f"co{i}.xyz", i % 3) for i in range(15)]
+    net.getro_board(SOL, "858", companies)
+    index, failed = BOARD_INDEX([("solana", "SolanaJobs", f"{SOL}/jobs"),
+                                 ("nobody", "Nobody", "https://jobs.nobody.xyz/jobs")])
+    assert failed == 1                                          # the second board has no page
+    assert len(index) == 15 and {c.board for c in index} == {"jobs.solana.com"}
+    assert [b["page"] for u, b in net.posted if u.endswith("/companies")] == [0, 1]
+    assert index[0].org_id == 100 and index[2].jobs == 2 and index[3].domain == "co3.xyz"
+
+
+def test_board_match_rules():
+    index = [listing("jobs.solana.com", 1, "Nova Labs", "nova.xyz", 3),
+             listing("jobs.examplevc.com", 2, "Nova Labs", "", 9, VC),
+             listing("jobs.solana.com", 3, "Pine", "", 1),
+             listing("jobs.examplevc.com", 4, "Pine", "", 7, VC),
+             listing("jobs.solana.com", 5, "Fern", "fern-other.com", 4),
+             listing("jobs.solana.com", 6, "Moss", "moss.io", 0)]
+    c, conf = d.board_match("Nova Labs", "https://www.nova.xyz", index)
+    assert (c.org_id, conf) == (1, "high")                      # same website wins over a bigger name match
+    c, conf = d.board_match("Pine", "", index)
+    assert (c.org_id, conf) == (3, d.CHECK)                     # name alone, jobs.solana.com first
+    assert d.board_match("Fern", "https://fern.xyz", index) == (None, "")     # same name, other website
+    c, conf = d.board_match("Pine", "https://pine.github.io", index)
+    assert conf == d.CHECK                                      # a shared host isn't a website
+    assert d.board_match("Moss", "https://moss.io", index) == (None, "")      # no open roles
+    assert d.board_match("Nova", "", index) == (None, "")       # "Nova" is not "Nova Labs"
+    assert d.board_match("Pine", "", index, by_name=False) == (None, "")
+
+
+def test_solana_website_is_taken_by_exact_name_only():
+    index = [listing("jobs.solana.com", 6, "Moss", "moss.io", 0),
+             listing("jobs.examplevc.com", 7, "Wren", "wren.xyz", 3, VC),
+             listing("jobs.solana.com", 8, "Pine Labs", "pinelabs.fi", 2)]
+    assert d.solana_website("Moss", index) == "https://moss.io"        # no open roles is fine here
+    assert d.solana_website("Wren", index) == ""                       # only jobs.solana.com
+    assert d.solana_website("Pine", index) == ""                       # not the same name
+
+
+def test_board_source_prefers_the_companys_own_feed_unless_it_has_two(net):
+    nova = listing("jobs.solana.com", 1, "Nova", "nova.xyz", 3)
+    one = [ad(1, "Nova", i, f"https://jobs.ashbyhq.com/nova/{i}") for i in range(3)]
+    assert d.board_source(nova, one)[:3] == ("https://jobs.ashbyhq.com/nova", "Ashby", "API")
+    two = one[:2] + [ad(1, "Nova", 9, "https://jobs.lever.co/nova-old/9")]
+    url, platform, how, evidence = d.board_source(nova, two)
+    assert (url, platform, how) == ("https://jobs.solana.com/jobs?organization.id=1", "Getro board", "Getro board")
+    assert "2 different job boards" in evidence
+    own_site = [ad(1, "Nova", i, f"https://nova.xyz/jobs/{i}") for i in range(3)]
+    assert d.board_source(nova, own_site)[1] == "Getro board"
+
+
+def test_slugs_try_the_full_name_first():
+    assert d.slug_candidates("Nova Labs") == ["novalabs", "nova-labs", "nova"]
+    assert d.slug_candidates("Kite Inc") == ["kite"]
+
+
+@pytest.mark.parametrize("evidence, reason", [
+    ("discovery failed (Timeout)", "the finder hit an error"),
+    ("The careers page you confirmed has gone. Please check it.", "the careers page you confirmed has gone"),
+    ("Lever board 'kite'. board's website is kiteapp.com. but the company's website is kite.xyz",
+     "the job board's own website is a different site"),
+    ("Ashby board 'moss'. 0 of 3 ads name the company, 1 mention crypto", "few of the job board's ads name the company"),
+    ("website moss.io (from guessed). careers link on moss.io. website guessed from the name and doesn't "
+     "mention Solana", "website guessed from the name, and it doesn't mention Solana"),
+    ("something else", "other"),
+])
+def test_needs_jay_reasons(evidence, reason):
+    assert d.needs_jay_reason(evidence) == reason
+    labelled = d.label_needs_jay(evidence)
+    assert labelled.startswith(f"Needs you: {reason}.") and d.label_needs_jay(labelled) == labelled
+    assert d.needs_jay_reason(labelled) == reason
+    assert len(d.label_needs_jay("x" * 500)) <= 400
+
+
+def _sheet_with(today, **rows):
+    """A Sheet whose Targets rows are as an earlier run left them."""
+    book = FakeSpreadsheet()
+    s = sh.Sheet(book)
+    sh.merge_targets(s, [("target list", list(rows))])
+    ws = book.tabs["Targets"]
+    header = ws.cells[0]
+    for name, cols in rows.items():
+        cells = next(r for r in ws.cells if r[0] == name)
+        for k, v in {"Last checked": today, **cols}.items():
+            cells[header.index(k)] = v
+    return s
+
+
+def _board_sheet(today="2026-12-16"):
+    return _sheet_with(today,
+          **{"Nova Labs": {"Status": "no careers page", "Website": "https://nova.xyz"},
+             "Pine": {"Status": "website not found"},
+             "Moss": {"Status": "blocked", "Website": "https://moss.io", "Careers URL": "https://moss.io/careers",
+                      "Evidence": "careers page has a bot check or CAPTCHA"},
+             "Kite": {"Status": "needs Jay", "Website": "https://kite.xyz", "Careers URL": "https://jobs.lever.co/kite",
+                      "Platform": "Lever", "How read": "API", "Confidence": "uncertain",
+                      "Evidence": "Lever board 'kite'. board's website is kiteapp.com. but the company's website is kite.xyz"},
+             "Quill": {"Status": "needs Jay", "Evidence": "discovery failed (Timeout)"},
+             "Fern": {"Status": "no careers page", "Website": "https://fern.xyz"},
+             "Wren": {"Status": "no careers page", "Website": "https://wren.xyz", "Confidence": "confirmed by Jay"}})
+
+
+BOARD_COMPANIES = [company(1, "Nova Labs", "nova.xyz", 3), company(2, "Pine", "pine.fi", 2),
+                   company(3, "Moss", "moss.io", 1), company(4, "Kite", "kite.xyz", 2),
+                   company(5, "Wren", "wren.xyz", 4)]
+BOARD_ADS = {1: [ad(1, "Nova Labs", i, f"https://jobs.ashbyhq.com/nova/{i}") for i in range(3)],
+             2: [ad(2, "Pine", 20, "https://jobs.lever.co/pine/20"), ad(2, "Pine", 21, "https://jobs.ashbyhq.com/pine/21")],
+             3: [ad(3, "Moss", 30, "https://moss.io/careers/30")],
+             4: [ad(4, "Kite", 40, "https://kite.xyz/jobs/40"), ad(4, "Kite", 41, "https://kite.xyz/jobs/41")],
+             5: [ad(5, "Wren", 50, "https://jobs.ashbyhq.com/wren/50")]}
+
+
+def _with_boards(net, monkeypatch, failed=0):
+    net.getro_board(SOL, "858", BOARD_COMPANIES, BOARD_ADS)
+    calls = []
+
+    def index():
+        calls.append(1)
+        found, bad = BOARD_INDEX([("solana", "SolanaJobs", f"{SOL}/jobs")])
+        return found, bad + failed
+    monkeypatch.setattr(d, "board_index", index)
+    return calls
+
+
+def test_rows_the_finder_couldnt_settle_are_looked_up_on_the_boards(net, monkeypatch):
+    s = _board_sheet()
+    calls = _with_boards(net, monkeypatch)
+    counts, named = d.run(s, "2026-12-16")
+    rows = {r["Company"]: r for r in s.targets().records()}
+    nova, pine, moss, kite = rows["Nova Labs"], rows["Pine"], rows["Moss"], rows["Kite"]
+    assert (nova["Status"], nova["Careers URL"], nova["How read"], nova["Confidence"]) == \
+        (d.WATCHING, "https://jobs.ashbyhq.com/nova", "API", "high")
+    assert "Listed on jobs.solana.com with 3 open roles" in nova["Evidence"]
+    # No website: taken from jobs.solana.com by exact name, so it's "check".
+    assert (pine["Website"], pine["Status"], pine["Confidence"]) == ("https://pine.fi", d.WATCHING, d.CHECK)
+    assert (pine["Careers URL"], pine["How read"]) == ("https://jobs.solana.com/jobs?organization.id=2", "Getro board")
+    assert "name alone" in pine["Evidence"] and "2 different job boards" in pine["Evidence"]
+    # A bot check: read from the board instead, its own page kept in Evidence.
+    assert (moss["Status"], moss["Careers URL"]) == (d.WATCHING, "https://jobs.solana.com/jobs?organization.id=3")
+    assert "https://moss.io/careers" in moss["Evidence"] and "bot check" in moss["Evidence"]
+    # Needed Jay, but the board's listing has the same website: settled.
+    assert (kite["Status"], kite["Confidence"]) == (d.WATCHING, "high")
+    assert "Earlier guess was https://jobs.lever.co/kite" in kite["Evidence"]
+    # Still needs Jay, now with the reason first. Not on a board.
+    assert rows["Quill"]["Status"] == d.NEEDS_JAY
+    assert rows["Quill"]["Evidence"].startswith("Needs you: the finder hit an error.")
+    assert rows["Fern"]["Evidence"].endswith("Not on the job boards the feed reads")
+    # A row Jay confirmed is never looked up.
+    assert (rows["Wren"]["Status"], rows["Wren"]["Careers URL"]) == ("no careers page", "")
+    assert named[d.ON_A_BOARD] == ["Nova Labs", "Moss", "Kite"] and named[d.ON_A_BOARD_CHECK] == ["Pine"]
+    assert named[f"{d.NEEDS_JAY}: the finder hit an error"] == ["Quill"]
+    assert counts == {"found on a job board": 3, "found on a job board by name only": 1,
+                      "earlier needs Jay rows sorted by reason": 1, "left for next run": 0}
+    text = d.summary(counts, named, "")
+    assert "Found on a job board by name alone" in text and "<i>The finder hit an error:</i> Quill" in text
+    assert "—" not in text and ";" not in text
+    # Every row has been looked up, so the next run doesn't read the boards again.
+    assert d.run(s, "2026-12-16")[0] == {"left for next run": 0} and len(calls) == 1
+
+
+def test_unreadable_boards_leave_rows_to_try_again(net, monkeypatch):
+    s = _board_sheet()
+    calls = _with_boards(net, monkeypatch, failed=1)
+    counts, _ = d.run(s, "2026-12-16")
+    rows = {r["Company"]: r for r in s.targets().records()}
+    assert counts["job boards unreadable"] == 1 and counts["found on a job board"] == 3
+    assert rows["Fern"]["Evidence"] == ""                      # not marked, so tried again
+    assert rows["Quill"]["Evidence"].startswith("Needs you: ")  # the reason goes on either way
+    counts, named = d.run(s, "2026-12-16")
+    assert len(calls) == 2
+    # Tried again, but nothing changed, so Jay isn't sent the same list again.
+    assert counts == {"job boards unreadable": 1, "left for next run": 0}
+    assert not any(k.startswith(d.NEEDS_JAY) for k in named)
+
+
+def test_a_company_listed_twice_is_looked_at_once_and_the_copy_labelled_once(net, monkeypatch):
+    s = _sheet_with("2026-12-16", Fern={"Status": "no careers page", "Website": "https://fern.xyz",
+                                        "Evidence": "Not on the job boards the feed reads"})
+    tab = s.targets()
+    tab.append([{"Company": "fern", "Source": "Jay"}, {"Company": "Fernwood", "Source": "Jay"}])
+    looked_at = []
+    monkeypatch.setattr(d, "discover", lambda company, *a, **k: looked_at.append(company) or d.Finding())
+    counts, named = d.run(s, "2026-12-16")
+    rows = s.targets().records()
+    assert [r["Company"] for r in rows] == ["Fern", "fern", "Fernwood"]
+    assert looked_at == ["Fernwood"]                   # a different company, so looked at
+    assert rows[0]["Status"] == "no careers page"     # the first row isn't overwritten by the copy
+    assert rows[1]["Evidence"].startswith("Listed twice") and rows[2]["Evidence"] != rows[1]["Evidence"]
+    assert named[d.LISTED_TWICE] == ["fern"] and counts["rows listed twice"] == 1
+    assert "Listed twice on the Targets tab" in d.summary(counts, named, "")
+    # Next run: already labelled, so not listed again.
+    counts, named = d.run(s, "2026-12-16")
+    assert d.LISTED_TWICE not in named and "rows listed twice" not in counts
+
+
+def test_rows_mixed_up_by_similar_names_are_looked_at_again_once(net, monkeypatch):
+    # Before the fix, Nova Foundation's results went into the Nova Labs row.
+    s = _sheet_with("2026-12-16", **{"Nova Labs": {"Status": "watching", "Confidence": "high",
+                                                   "Careers URL": "https://jobs.lever.co/nova"}})
+    s.targets().append([{"Company": "Nova Foundation", "Source": "Jay"}])
+    found = {"Nova Labs": "https://jobs.ashbyhq.com/nova-labs", "Nova Foundation": "https://jobs.lever.co/nova"}
+
+    def discover(company, *a, **k):
+        f = d.Finding()
+        f.careers_url, f.platform, f.how_read, f.confidence, f.status = found[company], "x", "API", "high", d.WATCHING
+        return f
+    monkeypatch.setattr(d, "discover", discover)
+    counts, _ = d.run(s, "2026-12-16")
+    rows = {r["Company"]: r["Careers URL"] for r in s.targets().records()}
+    assert rows == found and counts["rows looked at again after a name mix-up"] == 1
+    counts, _ = d.run(s, "2026-12-16")
+    assert counts == {"left for next run": 0}
+
+
+def test_unreadable_boards_alone_send_no_message(monkeypatch):
+    s = _board_sheet()
+    monkeypatch.setattr(d, "run", lambda sheet: ({"job boards unreadable": 7, "left for next run": 0}, {}))
+    monkeypatch.setattr(sh, "open_sheet", lambda: s)
+    monkeypatch.delenv("BD_WATCHER_DRY_RUN", raising=False)
+    monkeypatch.setenv("TELEGRAM_TOKEN", "t")
+    monkeypatch.setenv("TELEGRAM_CHAT_ID", "c")
+    import send_telegram
+    monkeypatch.setattr(send_telegram, "send_chunked", lambda *a: pytest.fail("nothing new, so nothing sent"))
+    assert d.main() == 0
+
+
+def test_website_from_jobs_solana_com_without_roles_is_checked(net, monkeypatch):
+    s = _sheet_with("2026-12-16", Glow={"Status": "website not found"})
+    net.getro_board(SOL, "858", [company(9, "Glow", "glow.xyz", 0)])
+    monkeypatch.setattr(d, "board_index", lambda: BOARD_INDEX([("solana", "SolanaJobs", f"{SOL}/jobs")]))
+    home(net, "https://glow.xyz", [("https://jobs.lever.co/glow", "Careers")])
+    counts, named = d.run(s, "2026-12-16")
+    glow = s.targets().records()[0]
+    assert (glow["Website"], glow["Careers URL"]) == ("https://glow.xyz", "https://jobs.lever.co/glow")
+    assert (glow["Status"], glow["Confidence"]) == (d.WATCHING, d.CHECK)
+    assert "jobs.solana.com, same name" in glow["Evidence"]
+    assert named[d.SITE_FROM_BOARD] == ["Glow"]
+
+
+def _watched(today, **rows):
+    return _sheet_with(today, **{n: {"Status": "watching", "Confidence": "high", **c} for n, c in rows.items()})
+
+
+def test_watched_companies_move_to_a_board_only_when_it_has_more(net, monkeypatch):
+    s = _watched("2026-12-16",
+             **{"Nova Labs": {"Website": "https://nova.xyz", "Careers URL": "https://jobs.ashbyhq.com/nova",
+                              "Platform": "Ashby", "How read": "API"},
+                "Pine": {"Website": "https://pine.fi", "Careers URL": "https://jobs.lever.co/pine",
+                         "Platform": "Lever", "How read": "API"},
+                "Kite": {"Website": "https://kite.xyz", "Careers URL": "https://kite.xyz/jobs",
+                         "Platform": "Custom", "How read": "page + Claude"},
+                "Wren": {"Website": "https://wren.xyz", "Careers URL": "https://jobs.lever.co/wren-old",
+                         "Platform": "Lever", "How read": "API", "Confidence": "confirmed by Jay"}})
+    _with_boards(net, monkeypatch)
+    counts, named = d.run(s, "2026-12-16")
+    rows = {r["Company"]: r for r in s.targets().records()}
+    # Ads only on the board already watched: unchanged, just marked as checked.
+    assert rows["Nova Labs"]["Careers URL"] == "https://jobs.ashbyhq.com/nova"
+    assert rows["Nova Labs"]["Evidence"].endswith("Checked against the job boards")
+    # Ads on two boards: the board's listing has them all.
+    assert rows["Pine"]["Careers URL"] == "https://jobs.solana.com/jobs?organization.id=2"
+    assert "misses roles" in rows["Pine"]["Evidence"]
+    # Waiting for the Claude step: read from the board now, for free.
+    assert (rows["Kite"]["Careers URL"], rows["Kite"]["How read"]) == \
+        ("https://jobs.solana.com/jobs?organization.id=4", "Getro board")
+    assert "needs the Claude step" in rows["Kite"]["Evidence"] and "https://kite.xyz/jobs" in rows["Kite"]["Evidence"]
+    # Jay's confirmed page is never moved.
+    assert rows["Wren"]["Careers URL"] == "https://jobs.lever.co/wren-old"
+    assert named[d.MOVED_TO_BOARD] == ["Pine", "Kite"] and counts["now read from a job board"] == 2
+
+
+def test_lookup_kinds():
+    base = {"Company": "Nova", "Careers URL": "", "Evidence": ""}
+    assert d._lookup({**base, "Status": "no careers page"}) == d.NO_PAGE
+    assert d._lookup({**base, "Status": "no careers page", "Careers URL": "https://x"}) == ""   # Jay's own page
+    assert d._lookup({**base, "Status": "needs Jay"}) == d.NEEDS_JAY
+    assert d._lookup({**base, "Status": "blocked", "Careers URL": "https://x"}) == d.BLOCKED
+    assert d._lookup({**base, "Status": "watching", "Careers URL": "https://x", "How read": "RSS",
+                      "Platform": "Teamtailor"}) == ""
+    assert d._lookup({**base, "Status": "watching", "Careers URL": "https://x", "Platform": "Ashby"}) == d.WATCHING
+    assert d._lookup({**base, "Status": "off"}) == ""
+    assert d._lookup({**base, "Status": "needs Jay", "Confidence": "Confirmed by Jay"}) == ""
+    assert d._lookup({**base, "Status": "no careers page", "Evidence": "x. Not on the job boards the feed reads"}) == ""
+
+
+def test_getro_boards_list_matches_the_feeds_boards():
+    import re as _re
+    src = (ROOT / "web3_job_scraper.py").read_text()
+    calls = set(_re.findall(r'return _getro\("([^"]+)",\s*"([^"]+)",\s*"([^"]+)"\)', src))
+    assert calls and set(d.w.GETRO_BOARDS) == calls
+    assert d.w.GETRO_BOARDS[0][2] == "https://jobs.solana.com/jobs"
