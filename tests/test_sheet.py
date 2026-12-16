@@ -127,6 +127,22 @@ def test_update_target_finds_row_by_name_and_respects_jay():
     assert not s.update_target("Unknown Co", {"Status": "x"})
 
 
+def test_update_target_uses_the_exact_name_before_the_loose_one():
+    book = FakeSpreadsheet()
+    ws = book.add_worksheet("Targets", 10, 10)
+    ws.cells = [["Company", "Status"], ["Nova Labs", ""], ["Nova Foundation", ""]]
+    s = sh.Sheet(book)
+    s.update_target("Nova Foundation", {"Status": "watching"})
+    s.update_target("Nova Labs", {"Status": "no careers page"})
+    rows = {r["Company"]: r["Status"] for r in s.targets().records()}
+    assert rows == {"Nova Labs": "no careers page", "Nova Foundation": "watching"}
+    # A looser spelling still finds its row when there's no exact one.
+    s.update_target("Nova Foundation Inc", {"Status": "off"})
+    s.update_target("nova", {"Status": "blocked"})
+    rows = {r["Company"]: r["Status"] for r in s.targets().records()}
+    assert rows == {"Nova Labs": "blocked", "Nova Foundation": "off"}
+
+
 def test_columns_found_by_header_when_jay_reorders():
     book = FakeSpreadsheet()
     ws = book.add_worksheet("Targets", 10, 10)

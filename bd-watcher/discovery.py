@@ -718,10 +718,29 @@ def _from_board(row: dict, c: BoardCompany, confidence: str, today: str, jobs=No
             "Status": WATCHING, "Last checked": today}
 
 
+LISTED_TWICE = "listed twice"
+TWICE_NOTE = "Listed twice on this tab. The finder uses the first row, so please delete this one"
+
+
+def first_of_each(records: list[dict]) -> tuple[list[dict], list[dict]]:
+    """Rows with a company, keeping the first when the same name is listed
+    twice. Returns (rows, later copies). Without this, the finder's results
+    for the copy go into the first row on every run."""
+    seen: set[str] = set()
+    rows, twice = [], []
+    for r in records:
+        key = exact_company_key(r.get("Company", ""))
+        if not key:
+            continue
+        (twice if key in seen else rows).append(r)
+        seen.add(key)
+    return rows, twice
+
+
 def check_job_boards(sheet, today: str, index_fn=None) -> tuple[dict, dict, dict]:
     """Look rows up on the job boards. Returns (counts, {group: [companies]},
     {company: reason} for rows that still need Jay)."""
-    rows = [(r, _lookup(r)) for r in sheet.targets().records()]
+    rows = [(r, _lookup(r)) for r in first_of_each(sheet.targets().records())[0]]
     rows = [(r, kind) for r, kind in rows if kind]
     groups: dict[str, list[str]] = {}
     needs: dict[str, str] = {}
@@ -951,7 +970,7 @@ def run(sheet, today: str | None = None, per_run: int = PER_RUN) -> tuple[dict, 
     """Discover every row that is due. Returns (counts, {status: [companies]})
     for this run's changes."""
     today = today or datetime.now(timezone.utc).strftime("%Y-%m-%d")
-    rows = [r for r in sheet.targets().records() if r.get("Company", "").strip()]
+    rows, twice = first_of_each(sheet.targets().records())
     todo = [r for r in rows if due(r, today)][:per_run]
     counts: dict[str, int] = {}
     named: dict[str, list[str]] = {}
@@ -994,6 +1013,14 @@ def run(sheet, today: str | None = None, per_run: int = PER_RUN) -> tuple[dict, 
     for company, reason in needs.items():
         named.setdefault(f"{NEEDS_JAY}: {reason}", []).append(company)
     counts.update(board_counts)
+    # A company listed twice: the copy is labelled for Jay once, by row number,
+    # because writing by name would reach the first row.
+    tab = sheet.targets()
+    for row in twice:
+        if TWICE_NOTE not in (row.get("Evidence") or ""):
+            tab.update_cells(row["_row"], {"Evidence": TWICE_NOTE})
+            named.setdefault(LISTED_TWICE, []).append(row["Company"].strip())
+    counts[f"rows {LISTED_TWICE}"] = len(named.get(LISTED_TWICE, []))
     counts = {s: n for s, n in counts.items() if n}
     counts["left for next run"] = left
     return counts, named
@@ -1015,7 +1042,9 @@ def summary(counts: dict, named: dict, sheet_id: str) -> str:
             (SITE_FROM_BOARD, "Website taken from jobs.solana.com, where a company has exactly the same name. "
                               "Please check it's the right company"),
             (MOVED_TO_BOARD, "Watched companies now read from a job board, because their own page waits for "
-                             "the Claude step or their ads are on another job board")):
+                             "the Claude step or their ads are on another job board"),
+            (LISTED_TWICE, "Listed twice on the Targets tab. The finder uses the first row. Please delete the "
+                           "other one, which says \"Listed twice\" in Evidence")):
         if named.get(key):
             lines += ["", f"<b>{label}:</b>", names(key)]
     reasons = sorted(k for k in named if k.startswith(f"{NEEDS_JAY}: ") and named[k])

@@ -99,6 +99,11 @@ The Sheet has an **About** tab explaining every column. In short:
      are read from the board's listing instead. Pages Jay confirmed are
      never moved.
 
+A company typed into the Targets tab twice is looked at once, from the
+first row. The copy gets "Listed twice" in Evidence so Jay can delete it.
+Names are matched exactly first, so "Nova Labs" and "Nova Foundation" are
+two companies with their own rows.
+
 Jay gets a Telegram summary listing the companies that need him, grouped
 by reason.
 

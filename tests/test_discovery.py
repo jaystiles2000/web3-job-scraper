@@ -475,6 +475,26 @@ def test_unreadable_boards_leave_rows_to_try_again(net, monkeypatch):
     assert not any(k.startswith(d.NEEDS_JAY) for k in named)
 
 
+def test_a_company_listed_twice_is_looked_at_once_and_the_copy_labelled_once(net, monkeypatch):
+    s = _sheet_with("2026-12-16", Fern={"Status": "no careers page", "Website": "https://fern.xyz",
+                                        "Evidence": "Not on the job boards the feed reads"})
+    tab = s.targets()
+    tab.append([{"Company": "fern", "Source": "Jay"}, {"Company": "Fern Labs", "Source": "Jay"}])
+    looked_at = []
+    monkeypatch.setattr(d, "discover", lambda company, *a, **k: looked_at.append(company) or d.Finding(company))
+    counts, named = d.run(s, "2026-12-16")
+    rows = s.targets().records()
+    assert [r["Company"] for r in rows] == ["Fern", "fern", "Fern Labs"]
+    assert looked_at == ["Fern Labs"]                  # a different company, so looked at
+    assert rows[0]["Status"] == "no careers page"     # the first row isn't overwritten by the copy
+    assert rows[1]["Evidence"].startswith("Listed twice") and rows[2]["Evidence"] != rows[1]["Evidence"]
+    assert named[d.LISTED_TWICE] == ["fern"] and counts["rows listed twice"] == 1
+    assert "Listed twice on the Targets tab" in d.summary(counts, named, "")
+    # Next run: already labelled, so not listed again.
+    counts, named = d.run(s, "2026-12-16")
+    assert d.LISTED_TWICE not in named and "rows listed twice" not in counts
+
+
 def test_unreadable_boards_alone_send_no_message(monkeypatch):
     s = _board_sheet()
     monkeypatch.setattr(d, "run", lambda sheet: ({"job boards unreadable": 7, "left for next run": 0}, {}))

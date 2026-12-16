@@ -335,17 +335,22 @@ class Sheet:
         first, so a row Jay moved or sorted is still found by name. Never
         touches Jay's columns, and on confirmed rows only how to read it."""
         tab = self.targets()
-        key = normalise_company(company)
-        for rec in tab.records():
-            if normalise_company(rec.get("Company", "")) != key:
-                continue
-            allowed = {k: v for k, v in changes.items() if k not in JAY_ONLY_COLUMNS}
-            if rec.get("Confidence", "").strip().lower() == CONFIRMED.lower():
-                allowed = {k: v for k, v in allowed.items() if k in CONFIRMED_ROW_COLUMNS}
-            changed = {k: v for k, v in allowed.items() if str(rec.get(k, "")) != str(v)}
-            tab.update_cells(rec["_row"], changed)
-            return True
-        return False
+        records = tab.records()
+        # The exact name first, so "Nova Labs" and "Nova Foundation" never
+        # write over each other's rows. The looser match (which drops words
+        # like Labs and Foundation) is only the fallback.
+        exact, key = exact_company_key(company), normalise_company(company)
+        rec = next((r for r in records if exact and exact_company_key(r.get("Company", "")) == exact), None)
+        if rec is None:
+            rec = next((r for r in records if key and normalise_company(r.get("Company", "")) == key), None)
+        if rec is None:
+            return False
+        allowed = {k: v for k, v in changes.items() if k not in JAY_ONLY_COLUMNS}
+        if rec.get("Confidence", "").strip().lower() == CONFIRMED.lower():
+            allowed = {k: v for k, v in allowed.items() if k in CONFIRMED_ROW_COLUMNS}
+        changed = {k: v for k, v in allowed.items() if str(rec.get(k, "")) != str(v)}
+        tab.update_cells(rec["_row"], changed)
+        return True
 
 
     def fill_sectors(self) -> dict | None:
