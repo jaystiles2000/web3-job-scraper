@@ -1,6 +1,9 @@
 name: BD Trigger Watcher
 
-# Twice daily, 07:30 and 16:30 UK time (cron runs on UTC).
+# Twice daily. The morning run is started at 06:43 UK time by a scheduled
+# task, because GitHub starts scheduled runs hours late (Jay, 16 Dec 2026:
+# "in my inbox by 8:30"). The afternoon run is the schedule below, 15:30 UTC,
+# which often starts hours late.
 #
 # Everything about target companies and clients lives in Jay's private Google Sheet,
 # because this repo and its Actions logs are public. The log shows counts
@@ -13,7 +16,6 @@ name: BD Trigger Watcher
 
 on:
   schedule:
-    - cron: '30 6 * * *'
     - cron: '30 15 * * *'
   workflow_dispatch:
     inputs:
@@ -25,6 +27,12 @@ on:
 permissions:
   contents: read
 
+# Never two watcher runs at once (both would write the Sheet): a second one
+# waits for the first. Test runs wait too.
+concurrency:
+  group: bd-watcher
+  cancel-in-progress: false
+
 jobs:
   bd-watcher:
     runs-on: ubuntu-latest
@@ -33,6 +41,9 @@ jobs:
       GOOGLE_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_SERVICE_ACCOUNT_JSON }}
       SHEET_ID:                    ${{ secrets.SHEET_ID }}
       BD_WATCHER_DRY_RUN:          ${{ inputs.dry_run && '1' || '0' }}
+      # What reaches Jay's Telegram is copied here and emailed by the last
+      # step. A test run sends nothing, so it emails nothing.
+      EMAIL_OUTBOX:                /tmp/email_outbox.jsonl
     steps:
       - uses: actions/checkout@v4
 
@@ -77,3 +88,13 @@ jobs:
           PLEXUS_TARGETS:   ${{ secrets.PLEXUS_TARGETS }}
           PLEXUS_CLIENTS:   ${{ secrets.PLEXUS_CLIENTS }}
         run: python bd-watcher/watch.py
+
+      - name: Email Jay a copy
+        # One email with this run's Telegram messages. Skipped until the
+        # three Gmail secrets are set. Prints counts only.
+        if: always()
+        env:
+          GMAIL_ADDRESS:      ${{ secrets.GMAIL_ADDRESS }}
+          GMAIL_APP_PASSWORD: ${{ secrets.GMAIL_APP_PASSWORD }}
+          ALERT_EMAIL_TO:     ${{ secrets.ALERT_EMAIL_TO }}
+        run: python send_email.py "BD watcher"

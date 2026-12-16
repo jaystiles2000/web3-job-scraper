@@ -14,6 +14,10 @@ limit, HTML formatting), plus:
     files or in the Actions log.
   - If a one-off backlog file (backlog_<profile>.txt) exists, it is sent
     as an attachment after the digest message.
+  - Everything sent to Jay's own chats is also copied for his email (Jay,
+    16 Dec 2026) when the workflow sets EMAIL_OUTBOX. send_email.py sends
+    the copies as one email at the end of the run. Hugo's chat is never
+    copied.
 
 This script prints counts only. Never print company names or tags here:
 the repo and its Actions logs are public.
@@ -37,6 +41,8 @@ PROFILES = [
     ("jay_personal", "Jay (market map)",   "jobs_digest_jay_personal.txt", "TELEGRAM_CHAT_ID_JAY_PERSONAL"),
 ]
 TAGGED_PROFILES = {"jay"}
+# Jay's own chats: what reaches them is copied for his email too.
+JAYS_CHATS = ("TELEGRAM_CHAT_ID", "TELEGRAM_CHAT_ID_JAY_PERSONAL")
 
 TAG_CLIENT = "CLIENT (check owner before contacting)"
 TAG_MY_CLIENT = "MY CLIENT"
@@ -126,6 +132,22 @@ class Tagger:
         return "\n".join(out), counts
 
 
+def copy_for_email(chat_id: str, text: str | None = None, filename: str = "", content: str = "") -> None:
+    """Keep a copy of a message or file for Jay's email, if this run makes
+    one (EMAIL_OUTBOX set) and the chat is one of Jay's. Never stops the
+    Telegram send."""
+    path = os.environ.get("EMAIL_OUTBOX", "")
+    jays = {os.environ.get(v, "").strip() for v in JAYS_CHATS} - {""}
+    if not path or str(chat_id).strip() not in jays:
+        return
+    rec = {"text": text} if text is not None else {"filename": filename, "content": content}
+    try:
+        with open(path, "a", encoding="utf-8") as f:
+            f.write(json.dumps(rec, ensure_ascii=False) + "\n")
+    except OSError as e:
+        print(f"Copy for email not saved ({type(e).__name__})")
+
+
 def _post(url: str, data: bytes, content_type: str) -> None:
     req = urllib.request.Request(url, data=data, headers={"Content-Type": content_type})
     urllib.request.urlopen(req, timeout=30)
@@ -136,6 +158,7 @@ def send_chunked(token: str, chat_id: str, body: str) -> int:
     4096-char Telegram limit. Returns number of messages sent."""
     if not body or "No new jobs" in body or "Safety cap tripped" in body:
         return 0
+    copy_for_email(chat_id, text=body.strip())
     sent = 0
     chunk = ""
 
@@ -165,6 +188,7 @@ def send_chunked(token: str, chat_id: str, body: str) -> int:
 
 
 def send_document(token: str, chat_id: str, filename: str, content: str) -> None:
+    copy_for_email(chat_id, filename=filename, content=content)
     boundary = uuid.uuid4().hex
     parts = [
         f"--{boundary}\r\nContent-Disposition: form-data; name=\"chat_id\"\r\n\r\n{chat_id}\r\n".encode(),

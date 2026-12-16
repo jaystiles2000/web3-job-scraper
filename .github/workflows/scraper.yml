@@ -1,16 +1,35 @@
 name: Web3 Job Scraper
 
+# The morning run is started at 06:43 UK time by a scheduled task, because
+# GitHub starts scheduled runs hours late (Jay, 16 Dec 2026: "in my inbox by
+# 8:30"). The daily schedule below is only a backup. run_guard.py skips a
+# run when the feed already ran in the last 20 hours, so it runs once a day.
 on:
   schedule:
     - cron: '0 8 * * *'
   workflow_dispatch:
+    inputs:
+      force:
+        description: "Run even if the feed already ran in the last 20 hours"
+        type: boolean
+        default: false
 
 permissions:
   contents: write
+  actions: read
+
+# Never two feed runs at once: a second one waits for the first.
+concurrency:
+  group: job-feed
+  cancel-in-progress: false
 
 jobs:
   scrape:
     runs-on: ubuntu-latest
+    env:
+      # send_telegram.py copies what reaches Jay's chats here, and the last
+      # step emails it to him. The file stays on the runner, never committed.
+      EMAIL_OUTBOX: /tmp/email_outbox.jsonl
     steps:
       - uses: actions/checkout@v4
 
@@ -19,7 +38,15 @@ jobs:
         with:
           python-version: '3.11'
 
+      - name: Run once a day
+        id: guard
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          FORCE: ${{ inputs.force }}
+        run: python run_guard.py
+
       - name: Install dependencies
+        if: steps.guard.outputs.run == 'true'
         # playwright + chromium for the LinkedIn fetcher. The chromium
         # install is cached in the runner image's pip cache so subsequent
         # runs are fast. Adds ~30s on a cold run, ~5s on a warm one.
@@ -31,12 +58,14 @@ jobs:
       # jobs_digest_<name>.txt — Jay keeps the legacy unsuffixed names
       # so the Patch app's raw.githubusercontent fetch keeps working.
       - name: Run job scraper
+        if: steps.guard.outputs.run == 'true'
         run: python web3_job_scraper.py
 
       - name: Send per-profile digests to Telegram
         # send_telegram.py adds CLIENT / TARGET / NEW tags to Jay's digest at
         # send time only, so tags never reach the committed files or this
         # log. It prints counts only.
+        if: steps.guard.outputs.run == 'true'
         run: python send_telegram.py
         env:
           TELEGRAM_TOKEN: ${{ secrets.TELEGRAM_TOKEN }}
@@ -56,7 +85,7 @@ jobs:
         # feed_state.json only exists once the feed has read every old ad,
         # so it is added only when it's there. Naming a missing file makes
         # git stop, and then nothing at all is saved (16 Dec 2026).
-        if: always()
+        if: always() && steps.guard.outputs.run == 'true'
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
@@ -68,3 +97,14 @@ jobs:
           fi
           git commit -m "Update jobs digests + seen-jobs [skip ci]"
           git push
+
+      - name: Email Jay a copy
+        # One email with what reached Jay's Telegram this run (his feed and
+        # the market map, never Hugo's). Skipped until the three Gmail
+        # secrets are set. Prints counts only.
+        if: always() && steps.guard.outputs.run == 'true'
+        env:
+          GMAIL_ADDRESS:      ${{ secrets.GMAIL_ADDRESS }}
+          GMAIL_APP_PASSWORD: ${{ secrets.GMAIL_APP_PASSWORD }}
+          ALERT_EMAIL_TO:     ${{ secrets.ALERT_EMAIL_TO }}
+        run: python send_email.py "Job feed"

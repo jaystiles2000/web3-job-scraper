@@ -13,7 +13,7 @@ This repo belongs to Jay, a Principal Consultant at a crypto recruitment agency 
 
 Jay wants a few days of real alerts before anything else changes. Until Monday 21 Dec:
 
-- **Only fix things that break.** No new features.
+- **Only fix things that break.** No new features. One exception, asked for by Jay on 16 Dec: the morning email (build step 5, see "Morning email" below).
 - **Every time Jay sends a message, first check the latest scheduled runs** of all three workflows (Web3 Job Scraper, BD Trigger Watcher and the dry run) and tell him if anything failed.
 - **Keep this file up to date** with every rule agreed with Jay, so a fresh session can pick up from it.
 - **Repo privacy:** Jay has a note (16 Dec) on what going private changes, the Actions minutes it costs and the Patch app fix. He decides after the pause. Change nothing until he does.
@@ -40,6 +40,8 @@ Jay will bring a batch of fixes from the real alerts at the same time. Already a
 |---|---|
 | `web3_job_scraper.py` | Daily job scraper, run by `.github/workflows/scraper.yml`. Builds a Telegram digest per profile: `jay` (Solana/Rust), `hugo` (Rust, crypto-wide) and `jay_personal` (market map). |
 | `bd-watcher/` | Finds each target company's careers page (`discovery.py`), then checks it twice a day and alerts on new roles that match Jay's rule (`watch.py`, `readers.py`). Run by `.github/workflows/bd-watcher.yml`. How it works: `bd-watcher/README.md`. |
+| `send_telegram.py`, `send_email.py` | Send the feed's digests to Telegram. Everything that reaches Jay's own chats (never Hugo's) is also copied, and the last step of each workflow emails the copies to Jay. |
+| `run_guard.py` | Makes the feed run once a day, whichever of its two starts comes first (see "Morning email"). |
 | `sheet.py`, `company_names.py` | The Google Sheet (Targets, Clients, Memory, Test run and About tabs) and how company names are matched. |
 | `.github/workflows/scraper-dry-run.yml` | Runs on every push to a branch: offline tests, a dry run of the feed and the board audit. Sends and saves nothing. |
 | `tests/` | Offline tests. Made-up company names only. |
@@ -71,7 +73,7 @@ Status on 16 Dec 2026: 1 to 7 are fixed (PRs #1 to #7). 8 and 9 are open (build 
 Newer, still open (16 Dec 2026):
 
 - **7 of the 22 Getro job boards can't be read by the finder** from GitHub. Two are down for the daily feed too: jobs.safary.club answers 404, and jobs.delphiventures.io no longer resolves (the Delphi test case below depends on it). The others are read by the feed's older page reader but don't give the finder their company list. Rows with no match are tried again each run without a message. For the job board audit.
-- **Scheduled runs start late,** often by hours (a 15:30 UTC watcher run has started at 02:30 the next day). The comment in `bd-watcher.yml` says 07:30 and 16:30 UK time, which is only true in summer.
+- **Scheduled runs start late,** often by hours (a 15:30 UTC watcher run has started at 02:30 the next day, and the 08:00 UTC feed anywhere from 16:00 that day to 04:00 the next). Since 16 Dec the morning runs are started by a scheduled task instead (see "Morning email"). The afternoon watcher run is still a GitHub schedule.
 - **36 watched companies wait for the Claude step,** which is counted but not switched on. See the current phase.
 - **The Proposals tab** (step 3) isn't built yet.
 
@@ -172,6 +174,17 @@ Never exclude anyone automatically.
 
 **Sector** (Jay, 15 Dec 2026): the Clients and Targets tabs have a Sector column, which is Jay's. It was filled once from his `Company_Sectors.csv`, imported into the Sheet as a tab, by exact name only. No match stays blank for Jay to fill. Never commit that file, and never write to the column again.
 
+## Morning email (Jay, 16 Dec 2026)
+
+Jay wants everything in his inbox by 8:30 UK time so he can use it for the day.
+
+- **The morning runs start at 06:43 UK time.** A Claude scheduled task ("Morning runs for Jay's email") starts the feed and the watcher through GitHub's "run workflow" button, because GitHub's own schedules start hours late. The feed takes about 20 minutes and the watcher about 8, so the emails arrive around 07:05 to 07:15.
+- **The feed runs once a day.** Its old 08:00 UTC schedule stays as a backup. `run_guard.py` skips a run when the feed already finished in the last 20 hours, so whichever starts first runs and the other is skipped. This also keeps the Patch app's `jobs_digest.txt` from being replaced by a near-empty second digest. A run started by hand with "force" ticked always runs.
+- **The watcher's morning schedule (06:30 UTC) was removed**, because the 06:43 task replaces it. Its 15:30 UTC schedule stays for the afternoon run.
+- **One email per run, a copy of Jay's Telegram.** Everything sent to Jay's own chats (his feed, the market map, and the watcher's alerts and summaries) is copied, never Hugo's. Backlog files come as attachments. A run that sends Jay nothing sends no email. Subjects are "Job feed, Thu 17 Dec 07:05" and "BD watcher, Thu 17 Dec 06:52". Telegram keeps working as before.
+- Sent from Jay's Gmail with an app password, to his work address. Until the three secrets are set, the email step does nothing and the run still passes. A failed send turns the run red, and the log names only the type of error.
+- Test runs never email.
+
 ## Data and safety
 
 - While the repo is public, never commit the client list, target list or any personal data. Read them from the Google Sheet using credentials held in secrets.
@@ -180,10 +193,10 @@ Never exclude anyone automatically.
 - This repo sends alerts only. Nothing here sends outreach to candidates or clients.
 - Keep request delays, timeouts and the failure-ratio warnings.
 - Any text written for Jay (alerts, emails) is plain English with no em dashes and no semicolons.
-- Tags (CLIENT, MY CLIENT, PAST CLIENT, TARGET, NEW) appear only in Telegram and the Sheet, never in committed files. Logs show counts only, never company names.
+- Tags (CLIENT, MY CLIENT, PAST CLIENT, TARGET, NEW) appear only in Telegram, Jay's email and the Sheet, never in committed files. Logs show counts only, never company names or email addresses.
 - Tests use made-up company names only. Before opening a PR, scan its diff and text for real names from Jay's lists.
 - Test runs send nothing and commit nothing. The BD watcher's test run (dry_run) writes what it would have sent to the Sheet's Test run tab. Its finder step still writes what it finds to the Targets tab, as it always has.
-- Never start two BD watcher runs at once. The workflow has no concurrency guard, and both would write the Sheet.
+- Never start two BD watcher runs at once, because both would write the Sheet. Since 16 Dec the workflow makes a second run wait for the first (a concurrency group), but still check before starting a test run.
 - Google Sheets allows 60 writes a minute. Write each row's changes in one request. The Sheet client waits and retries when Google says slow down.
 
 ## Build order
@@ -203,7 +216,7 @@ Status on 16 Dec 2026: steps 1 and 2 are done, except the Claude step in step 2 
    - Put the scraper back on a schedule.
    - Switch from news headlines to funding-round data. The RootData endpoint already in `raises_scraper.py` is a start, and DefiLlama raises include a chains field.
    - Keep only Solana-related rounds from seed to Series B. Ignore market news.
-5. **Email alerts.** Send the same "act today" alerts as Telegram, from Jay's Google account using a Gmail app password, to his work Outlook address.
+5. **Email alerts.** Send the same "act today" alerts as Telegram, from Jay's Google account using a Gmail app password, to his work Outlook address. Built on 16 Dec (see "Morning email"). It sends once Jay has added the three Gmail secrets.
 6. **Repo privacy.** If Jay makes the repo private, update how the Patch app fetches the digest.
 
 ## Secrets (GitHub Actions)
@@ -212,6 +225,6 @@ Status on 16 Dec 2026: steps 1 and 2 are done, except the Claude step in step 2 
 
 **To add when needed:**
 - Step 2, the Claude step: `ANTHROPIC_API_KEY`
-- Step 5: `GMAIL_ADDRESS`, `GMAIL_APP_PASSWORD` and `ALERT_EMAIL_TO`
+- Step 5, the morning email (asked for on 16 Dec): `GMAIL_ADDRESS`, `GMAIL_APP_PASSWORD` (a Google app password, which needs 2-step verification on) and `ALERT_EMAIL_TO` (his work address, or several separated by commas)
 
 Ask Jay to add each secret himself in Settings, then Secrets and variables, then Actions. Never ask for secret values in chat.

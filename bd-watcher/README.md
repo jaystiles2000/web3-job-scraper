@@ -151,6 +151,12 @@ by reason.
    comes back and goes again.
 8. If more than a quarter of pages can't be read in one run, Jay gets a
    warning.
+9. Everything sent to Jay's Telegram is also emailed to him as one email
+   at the end of the run (Jay, 16 Dec 2026), once the Gmail secrets are
+   set. The morning run is started at 06:43 UK time by a scheduled task,
+   because GitHub's own schedules start hours late. The afternoon run is
+   the 15:30 UTC schedule. A second run waits for the first, never runs
+   alongside it.
 
 The watcher's memory (roles seen, last alert, page sizes) is kept in the
 Sheet's "Watcher memory" tab. Roles not seen for 180 days are forgotten.
