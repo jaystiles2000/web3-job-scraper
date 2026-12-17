@@ -166,23 +166,52 @@ def test_the_subject_has_no_dashes_or_semicolons():
 # Once a day
 # ---------------------------------------------------------------------------
 
-NOW = datetime(2026, 12, 17, 6, 45, tzinfo=timezone.utc)
+NOW = datetime(2026, 12, 17, 6, 45, tzinfo=timezone.utc)   # the morning run, 06:45 UK in winter
 
 
 def _run(i, started, conclusion="success"):
     return {"id": i, "run_started_at": started, "conclusion": conclusion}
 
 
-def test_the_feed_runs_once_a_day():
-    runs = [_run(1, "2026-12-16T23:15:00Z")]
-    assert g.ran_recently(runs, "9", NOW)                                     # backup schedule ran last night
-    assert not g.ran_recently([_run(1, "2026-12-16T06:45:00Z")], "9", NOW)    # yesterday morning: run
-    assert not g.ran_recently([_run(1, "2026-12-17T03:00:00Z", "failure")], "9", NOW)
-    assert not g.ran_recently([_run(9, "2026-12-17T06:44:00Z")], "9", NOW)    # this run itself
+def _at(stamp):
+    return datetime.fromisoformat(stamp.replace("Z", "+00:00"))
+
+
+def test_the_morning_run_runs_even_after_last_nights_backup():
+    # GitHub starts the 08:00 backup schedule 8 to 20 hours late. Before 17 Dec
+    # the guard skipped the morning run after it, so Jay's email came the night before.
+    assert not g.ran_today([_run(1, "2026-12-16T23:15:00Z")], "9", NOW)
+    assert not g.ran_today([_run(1, "2026-12-17T04:08:00Z")], "9", NOW)
+    assert not g.ran_today([_run(1, "2026-12-16T06:45:00Z")], "9", NOW)    # yesterday morning
+
+
+def test_the_late_backup_is_skipped_after_a_good_morning_run():
+    morning = [_run(1, "2026-12-17T06:44:00Z")]
+    assert g.ran_today(morning, "9", _at("2026-12-17T07:30:00Z"))           # started again by hand
+    assert g.ran_today(morning, "9", _at("2026-12-17T18:00:00Z"))           # backup the same evening
+    assert g.ran_today(morning, "9", _at("2026-12-18T02:00:00Z"))           # backup in the night
+    assert not g.ran_today(morning, "9", _at("2026-12-18T06:43:00Z"))       # next morning runs
+
+
+def test_the_backup_runs_when_the_morning_run_failed():
+    failed = [_run(1, "2026-12-17T06:44:00Z", "failure")]
+    assert not g.ran_today(failed, "9", _at("2026-12-17T18:00:00Z"))
+    assert not g.ran_today([_run(9, "2026-12-17T06:44:00Z")], "9", NOW)    # this run itself
+
+
+def test_the_feed_day_starts_at_six_uk_time_in_summer_too():
+    assert g.day_start(NOW) == _at("2026-12-17T06:00:00Z")                 # winter: 06:00 UTC
+    assert g.day_start(_at("2026-12-17T05:59:00Z")) == _at("2026-12-16T06:00:00Z")
+    assert g.day_start(_at("2026-07-01T05:30:00Z")) == _at("2026-07-01T05:00:00Z")   # summer: 05:00 UTC
+    assert g.day_start(_at("2026-07-01T04:30:00Z")) == _at("2026-06-30T05:00:00Z")
+    assert g.day_start(_at("2026-03-29T05:30:00Z")) == _at("2026-03-29T05:00:00Z")   # clocks go forward
+    assert g.day_start(_at("2026-10-25T05:30:00Z")) == _at("2026-10-24T05:00:00Z")   # clocks go back
+    summer = [_run(1, "2026-07-01T04:50:00Z")]                                  # 05:50 UK, the day before
+    assert not g.ran_today(summer, "9", _at("2026-07-01T05:43:00Z"))
 
 
 def test_force_and_github_errors_both_run():
-    recent = lambda env: [_run(1, "2026-12-17T05:00:00Z")]  # noqa: E731
+    recent = lambda env: [_run(1, "2026-12-17T06:10:00Z")]  # noqa: E731
     assert g.decide({"GITHUB_RUN_ID": "9"}, recent, NOW)[0] is False
     assert g.decide({"GITHUB_RUN_ID": "9", "FORCE": "true"}, recent, NOW)[0] is True
 
