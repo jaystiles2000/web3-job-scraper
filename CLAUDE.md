@@ -33,6 +33,22 @@ Jay will bring a batch of fixes from the real alerts at the same time. Already a
   - A page Jay deleted or replaced is never suggested again for that company.
   - The rows he already cleared become "no careers page", with "Jay checked, no careers page" in Evidence.
   - Job board lookups and the monthly recheck keep running, so a real page or listing that appears later is still found.
+- **Mute Solana Foundation "Language Lead" roles** (Jay, 17 Dec). 17 of them were in the 16 Dec backlog.
+- **Drop posts from recruitment agencies** (Jay, 17 Dec). Keep a list of agencies Jay can add to himself, for example a Sheet tab, so it needs no PR. Gazelle Global looks like one. Check it is an agency before adding it.
+- **The Ashby board `rain` is Rain (rain.xyz)** (Jay, 17 Dec). The same role came through twice, once named "Rain.fi", which is a different company (part of Jupiter). Name that board Rain, so the copies merge under the right company.
+- **Add Jay's January plan companies to the Targets tab** (Jay, 17 Dec). They are on his Org maps Sheet. One of them came through as NEW on 16 Dec.
+- **A tag from the loose name match says "check"** (Jay, 17 Dec). A company was tagged as a past client because its short name matched a longer name on the Clients tab, like "X" against "X Protocol". A tag that comes only from the looser match (which drops words like Protocol and Labs) is marked "check" until Jay confirms it, for example by adding the exact name to the Clients tab.
+- **Rust-only roles outside Solana go in their own section at the bottom of Jay's digest** (Jay, 17 Dec). These are roles that match on Rust only, with no Solana or Anchor mention, at companies outside the Solana ecosystem, such as Coinbase, Circle, Ripple and Chainalysis.
+- **Clean up the market map (`jay_personal`)** (Jay asked on 17 Dec, so this is allowed). It should no longer show:
+  - Engineering and design roles, such as a DevOps role at Phantom and a designer role at Mysten.
+  - Talent network posts, such as "Connect with a16z crypto talent team".
+  - Titles with the whole ad pasted in, as seen in a Symmetry role. Fix the title instead.
+  - Roles with no company name. Fill the name in from the original ad, or drop the role.
+
+Also agreed for after the pause (new features, Jay 17 Dec):
+
+- **A "Market map" tab in the Sheet.** Append each market map role as a row: company, role, location, link, date first seen.
+- **Flag in-house recruiter and Head of People hires** at Jay's clients and targets in his Solana feed. They are a BD signal, so show them even when the ad doesn't mention Solana or Rust (confirm this with Jay when building).
 
 ## What's in this repo
 
