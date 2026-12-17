@@ -1,2 +1,2 @@
-📦 <b>Rust (crypto-wide), 16 Dec 2026 18:34</b>
-Backlog after the feed upgrade: 30 roles. Full list attached. Normal daily digests start tomorrow.
+<b>Rust (crypto-wide) — 17 Dec 2026</b>
+No new jobs since last run.
