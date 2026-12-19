@@ -1,39 +1,36 @@
-🆕 <b>Jay — market map (TA / CoS / BD) Jobs — 18 Dec 2026 11:39</b>
-<i>5 new jobs</i>
+🆕 <b>Jay — market map (TA / CoS / BD) Jobs — 19 Dec 2026 13:45</b>
+<i>3 new jobs</i>
 
-<b>Business Development Manager</b>
-🏢 Coinflow Labs
-📍 Chicago
-🔗 https://jobs.solana.com/companies/coinflow-labs/jobs/76207522-76207522-business-development-manager
+<b>Senior Account Executive</b>
+🔗 https://myweb3jobs.com/job/senior-account-executive
 
-<b>Revenue Operations Analyst</b>
-🏢 Jeeves
-🔗 https://cryptojobslist.com/jobs/revenue-operations-analyst-bogota-at-jeeves
-
-<b>Senior Recruiter</b>
-🔗 https://defi-jobs.xyz/jobs/33499123
-
-<b>Business Development Lead, Inference and Partnerships</b>
-🔗 https://defi-jobs.xyz/jobs/33497557
-
-<b>Business Development Executive, US Defense</b>
-🔗 https://defi-jobs.xyz/jobs/33494397
-
-
-🏦 <b>Big Co Jobs — 18 Dec 2026 11:39</b>
-<i>3 roles from larger companies</i>
-
-<b>GTM Engineer, Revenue Intelligence</b>
-🏢 Chainalysis
+<b>Head of VIP</b>
+🏢 Phantom
 📍 Remote
-🔗 https://jobs.ashbyhq.com/chainalysis-careers/36e4f8a4-6c7f-4e8d-94cf-0d390343ad86
+🔗 https://jobs.ashbyhq.com/phantom/22ba52c8-d504-4e58-b1e7-1c32f7053eb3
 
-<b>Senior Business Operations Analyst</b>
-🏢 Chainalysis
-📍 India
-🔗 https://jobs.ashbyhq.com/chainalysis-careers/ae2bdf9f-cd9a-40bc-810f-239ae5a61c03
+<b>Sr. Business Development Manager, Affiliates &amp; KOLs</b>
+🔗 https://defi-jobs.xyz/jobs/33510384
 
-<b>Senior Deal Operations Analyst</b>
+
+🏦 <b>Big Co Jobs — 19 Dec 2026 13:45</b>
+<i>4 roles from larger companies</i>
+
+<b>People Operations Associate Generalist</b>
+🏢 Coinbase
+📍 United States
+🔗 https://jobs.polychain.capital/companies/coinbase-2-ac632556-827f-438a-9e57-b29d4a48350e/jobs/103478978-103478978-people-operations-associate-generalist
+
+<b>Sr. Business Development Manager, Affiliates &amp; KOLs</b>
+🏢 Okx
+🔗 https://jobs.theblockchainassociation.org/companies/okx/jobs/103447983-103447983-sr-business-development-manager-affiliates-kols
+
+<b>Solutions Architect - Financial Services</b>
 🏢 Chainalysis
-📍 Ireland
-🔗 https://jobs.ashbyhq.com/chainalysis-careers/e3a4fdf2-7628-4ca4-be79-4dd2fbe74189
+📍 Tokyo
+🔗 https://jobs.ashbyhq.com/chainalysis-careers/1bb5dfc0-d668-4b86-8f03-f1552e7a692e
+
+<b>ソリューションズアーキテクト（金融サービス</b>
+🏢 Chainalysis
+📍 Japan
+🔗 https://jobs.ashbyhq.com/chainalysis-careers/fd731d43-09e7-4220-8c00-4bfdd5715a0d

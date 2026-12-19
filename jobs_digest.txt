@@ -1,8 +1,39 @@
-🆕 <b>Solana / Rust Jobs — 18 Dec 2026 11:39</b>
-<i>1 new jobs</i>
+🆕 <b>Solana / Rust Jobs — 19 Dec 2026 13:45</b>
+<i>3 new jobs</i>
+
+<b>Forward Deployed Engineer</b>
+🏢 Plexus Resource Solutions
+📍 San Francisco
+🔗 https://web3.career/forward-deployed-engineer-plexusresourcesolutions/156989
+
+<b>Senior Blockchain Engineer VP – Digital Assets</b>
+🏢 Archer
+📍 United States
+🔗 https://web3.career/senior-blockchain-engineer-vp-digital-assets-archer/156986
 
 <b>Junior Software/Data Engineer</b>
-🏢 Cow DAO
-📍 Remote
-🔁 Also on: web3.career
-🔗 https://jobs.solana.com/companies/cow-dao/jobs/103351272-103351272-junior-software-data-engineer
+🏢 Solana
+🔗 https://jobs.electriccapital.com/companies/solana-2/jobs/103369946-103369946-junior-software-data-engineer
+
+
+🏦 <b>Big Co Jobs — 19 Dec 2026 13:45</b>
+<i>3 roles from larger companies</i>
+
+<b>Senior Software Engineer - Rust - Consumer Growth</b>
+🏢 Kraken
+📍 Brazil
+🔁 Also on: theblockchainassociation.org
+🔗 https://jobs.electriccapital.com/companies/kraken/jobs/103435080-103435080-senior-software-engineer-rust-consumer-growth
+
+<b>GBM - Public Dept-New York-Vice President-Software Engineering</b>
+🏢 Goldman Sachs
+📍 United States
+🔗 https://cryptojobslist.com/jobs/gbm-public-dept-new-york-vice-new-york-ny-united-states-at-goldman-sachs
+
+<b>Engineering Manager - Frontend - Pro</b>
+🏢 Kraken
+📍 Brazil
+🔁 Also on: cryptojobslist.com, theblockchainassociation.org
+🔗 https://jobs.electriccapital.com/companies/kraken/jobs/103435086-103435086-engineering-manager-frontend-pro
+
+🔎 Couldn't read full ads on linkedin.com (bot check or sign-in wall). Worth a look by hand.
