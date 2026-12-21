@@ -271,6 +271,10 @@
     "first_seen": "2026-11-09",
     "ats": "ashby:phantom:2152bd2d-cdf8-418e-9c03-eae970e630a2"
   },
+  "job::staffdevopsengineercyberintelligencetlv::chainalysis": {
+    "first_seen": "2026-12-21",
+    "ats": "ashby:chainalysis-careers:f0dd2ad8-78ee-4b2e-976f-d4bef7242879"
+  },
   "job::staffdevopsengineerplatform::phantom": {
     "first_seen": "2026-08-15",
     "ats": "ashby:phantom:1ddd1eb8-9b2d-4f2a-9e70-4f76bb764e7f"
