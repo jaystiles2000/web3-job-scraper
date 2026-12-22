@@ -40,9 +40,13 @@ import discovery as d  # noqa: E402
 import readers as r  # noqa: E402
 import send_telegram as st  # noqa: E402
 import web3_job_scraper as w  # noqa: E402
+from company_names import normalise_company  # noqa: E402
 from core import angle_for, classify_lane, load_config, stable_job_id  # noqa: E402
+from sheet import REJECTED_COL  # noqa: E402
 
 FORGET_AFTER_DAYS = 180      # roles not seen for this long are forgotten
+SENT_KIND = w.WATCHER_SENT_KIND   # memory rows the daily feed reads (one copy per role)
+JAY_SEEN_FILE = HERE.parent / "seen_jobs.json"
 TEST_RUN_NEW_DAYS = 7        # dry run: roles posted this recently count as new
 UNDECIDED_RETRIES = 2        # an ad that can't be read is tried on this many more runs
 # A company read in the last week that comes back with none of the roles it
@@ -55,6 +59,10 @@ CHECK_BY_HAND = "Couldn't read the ad, check by hand"
 # even when its ad can't be read. A colleague's client's role is dropped.
 CHECK_BY_HAND_TAGS = {st.TAG_MY_CLIENT, st.TAG_PAST_CLIENT, st.TAG_TARGET}
 WATCHABLE = {"high", "medium", d.CHECK, d.CONFIRMED}
+# Jay, 22 Dec 2026: the company comes from the job itself. A page where at
+# least this many roles, and most of them, belong to other companies is a
+# job board, not the company's own list of jobs.
+OTHERS_MIN = 3
 # Jay, 16 Dec 2026: a company matched on name alone is watched while he checks it.
 NAME_ONLY = "Matched on name only, check it's the right company"
 
@@ -77,6 +85,9 @@ class Memory:
         self.pages: dict[str, dict] = {}
         self.undecided: dict[tuple[str, str], int] = {}     # (company, id) -> tries so far
         self.gone: dict[str, list[str]] = {}                  # company -> [gone page Jay was told about, date]
+        # Roles sent to Jay, by the feed's id for them (Jay, 22 Dec 2026), so
+        # his job feed doesn't send them again: role id -> (company, date).
+        self.sent: dict[str, tuple[str, str]] = {}
         for rec in records:
             company, kind = rec.get("Company", ""), rec.get("Kind", "")
             if kind == "job":
@@ -94,6 +105,8 @@ class Memory:
                     pass
             elif kind == "gone":
                 self.gone[company] = [rec.get("Key", ""), rec.get("Value", "")]
+            elif kind == SENT_KIND:
+                self.sent[rec.get("Key", "")] = (company, rec.get("Value", ""))
             elif kind == "page":
                 try:
                     self.pages[company] = json.loads(rec.get("Value", "") or "{}")
@@ -172,6 +185,8 @@ class Memory:
                 for (c, k), n in sorted(self.undecided.items())]
         out += [{"Company": c, "Kind": "gone", "Key": url, "Value": when, "Updated": when}
                 for c, (url, when) in sorted(self.gone.items())]
+        out += [{"Company": c, "Kind": SENT_KIND, "Key": k, "Value": when, "Updated": when}
+                for k, (c, when) in sorted(self.sent.items()) if _days_between(when, today) <= FORGET_AFTER_DAYS]
         out += [{"Company": c, "Kind": "page", "Key": p.get("url", ""), "Value": json.dumps(p, sort_keys=True),
                  "Updated": p.get("last", "")} for c, p in sorted(self.pages.items())]
         return out
@@ -194,6 +209,35 @@ def matches_jay(company: str, job: dict) -> bool | None | str:
     if decision is None and "budget" in reason:
         return LATER
     return decision
+
+
+def _same(employer: str, company: str) -> bool:
+    return w.same_company(employer, company) or (
+        bool(normalise_company(employer)) and normalise_company(employer) == normalise_company(company))
+
+
+def split_by_employer(company: str, careers_url: str, jobs: list[dict]) -> tuple[list[dict], list[dict]]:
+    """(the company's own roles, other companies' roles) on one careers page.
+    Roles with no employer named count as the company's. A page that names
+    one employer on every role is the company's own (perhaps under another
+    name), unless the page is on a site that lists many companies' roles."""
+    named = {w._compact(j["employer"]) for j in jobs if j.get("employer")}
+    if not named or (len(named) == 1 and not r.on_job_site(careers_url)):
+        return jobs, []
+    own = [j for j in jobs if not j.get("employer") or _same(j["employer"], company)]
+    other = [j for j in jobs if j.get("employer") and not _same(j["employer"], company)]
+    return own, other
+
+
+def drop_page(sheet, row: dict, company: str, why: str, today: str) -> None:
+    """The careers page isn't the company's list of jobs. Remember it as
+    rejected and clear the row, so the finder looks for another page on its
+    next run (it runs before the watcher)."""
+    url = row["Careers URL"].strip()
+    sheet.update_target(company, {
+        "Careers URL": "", "Platform": "", "How read": "", "Confidence": "", "Status": "",
+        REJECTED_COL: d.with_rejected(row, url), "Last checked": today,
+        "Evidence": f"The watcher dropped {url} because {why}. The finder looks for another page."[:400]})
 
 
 def watchable(row: dict) -> bool:
@@ -243,19 +287,49 @@ def format_blocked(names: list[str]) -> str:
 
 # ---------------------------------------------------------------------------
 
+def role_ids(company: str, job: dict) -> set[str]:
+    """The ids Jay's job feed gives this role (title plus company), so the
+    feed and the watcher send each role once between them."""
+    norm = w.normalise_url(job.get("url", ""))
+    names = {company, job.get("employer", "")} - {""}
+    return {w.make_seen_id(job["title"], n, norm) for n in names}
+
+
+def feed_sent() -> set[str]:
+    """Roles Jay's job feed already sent (its seen_jobs.json in this checkout)."""
+    try:
+        return set(json.loads(JAY_SEEN_FILE.read_text()))
+    except (OSError, ValueError):
+        return set()
+
+
+def _load_blocks(sheet) -> "w.Blocklist":
+    """Jay's Blocked tab (22 Dec 2026), or the built-in list if it can't be read."""
+    try:
+        return w.Blocklist(sheet.blocked())
+    except Exception as e:  # noqa: BLE001
+        print(f"  Blocked tab unreadable ({type(e).__name__}), using the built-in list", file=sys.stderr)
+        from sheet import BLOCKED_SEED
+        return w.Blocklist(BLOCKED_SEED)
+
+
 def run(sheet, config: dict, today: str, weekend: bool, dry: bool, tagger=None) -> tuple[dict, list[str]]:
     """One watcher run. Returns (counts for the log, messages for Jay)."""
     tagger = tagger or st.Tagger()
-    rows = [row for row in sheet.targets().records() if watchable(row)]
+    blocks = w.BLOCKLIST = _load_blocks(sheet)       # jay_evaluate checks it too
+    rows = [row for row in sheet.targets().records()
+            if watchable(row) and not blocks.blocks_company(row.get("Company", ""))]
     memory = Memory(sheet.memory().records())
     lanes = config.get("lanes") or {}
     instant_lanes = set(config.get("instant_lanes") or [])
     cooldown_days = int(config.get("cooldown_days", 7))
 
+    already_sent = feed_sent()
     counts: Counter = Counter(companies=len(rows))
     new_by_company: dict[str, list[dict]] = {}
     blocked: list[str] = []
     gone_confirmed: list[str] = []
+    dropped: list[tuple[str, str]] = []
     for row in rows:
         company = row["Company"].strip()
         res = r.read_row(row)
@@ -277,11 +351,28 @@ def run(sheet, config: dict, today: str, weekend: bool, dry: bool, tagger=None) 
             else:
                 sheet.update_target(company, {"Status": "", "Last checked": today,
                                               "Evidence": "Careers page gone. Discovery will look for it again."})
+        elif res.status == r.NOT_JOBS:
+            if (row.get("Confidence") or "").strip().lower() != d.CONFIRMED:
+                counts["careers pages dropped (not a list of jobs)"] += 1
+                dropped.append((company, res.note))
+                if not dry:
+                    drop_page(sheet, row, company, res.note, today)
         elif res.status == r.NEEDS_CLAUDE:
             counts["claude page chars"] += res.chars
             counts["claude pages changed"] += memory.note_page(company, row["Careers URL"].strip(),
                                                                res.chars, res.fingerprint, today)
         elif res.status == r.READ:
+            own, other = split_by_employer(company, row["Careers URL"], res.jobs)
+            if other:
+                counts["roles at other companies skipped"] += len(other)
+                if (len(other) >= OTHERS_MIN and len(other) > len(own)
+                        and (row.get("Confidence") or "").strip().lower() != d.CONFIRMED):
+                    counts["careers pages dropped (other companies' roles)"] += 1
+                    dropped.append((company, "it lists other companies' roles, so it's a job board"))
+                    if not dry:
+                        drop_page(sheet, row, company, "it lists other companies' roles (a job board)", today)
+                    continue
+                res.jobs = own
             memory.gone.pop(company, None)
             if memory.new_source(company, row["Careers URL"].strip()):
                 counts["companies re-read silently (careers page changed)"] += 1
@@ -302,6 +393,11 @@ def run(sheet, config: dict, today: str, weekend: bool, dry: bool, tagger=None) 
                 to_check += [i for (c, i) in memory.undecided if c == company and i in by_id and i not in to_check]
             new = []
             for i in to_check:
+                title = by_id[i]["title"]
+                if blocks.reason("", title) or w.is_general_application(title) or w.is_intern(title):
+                    counts["roles skipped (blocked, general application or intern)"] += 1
+                    memory.undecided.pop((company, i), None)
+                    continue
                 decision = matches_jay(company, by_id[i])
                 counts["roles checked"] += 1
                 if decision == LATER:
@@ -326,6 +422,14 @@ def run(sheet, config: dict, today: str, weekend: bool, dry: bool, tagger=None) 
                 memory.undecided.pop((company, i), None)
                 if decision:
                     new.append(by_id[i])
+            # One copy per role: skip roles Jay's job feed already sent him,
+            # and remember the rest so the feed doesn't send them later.
+            fresh = [j for j in new if not role_ids(company, j) & (already_sent | set(memory.sent))]
+            counts["roles the job feed already sent"] += len(new) - len(fresh)
+            new = fresh
+            for j in new:
+                for k in role_ids(company, j):
+                    memory.sent[k] = (company, today)
             if (row.get("Confidence") or "").strip().lower() == d.CHECK:
                 for j in new:
                     j["_name_only"] = True
@@ -365,6 +469,15 @@ def run(sheet, config: dict, today: str, weekend: bool, dry: bool, tagger=None) 
         messages.append("<b>BD watcher: a careers page you confirmed has gone</b>\n"
                         "Please check the Careers URL in the Sheet for: "
                         + ", ".join(html.escape(n) for n in sorted(gone_confirmed)))
+    if dropped:
+        # Each page is dropped once (it goes into Rejected pages), so Jay
+        # hears about each one once.
+        messages.append("<b>BD watcher: careers pages dropped</b>\n"
+                        "These pages weren't the company's own list of jobs. Each one is cleared and added to "
+                        "Rejected pages, so it isn't suggested again, and the finder looks for the right page "
+                        "on its next run.\n"
+                        + "\n".join(f"{html.escape(c, quote=False)}: {html.escape(why, quote=False)}"
+                                    for c, why in sorted(dropped)))
 
     if not dry:
         sheet.memory().replace_all(memory.records(today))
@@ -376,7 +489,11 @@ def log_line(counts: dict) -> str:
     order = ["companies", r.READ, r.FAILED, r.BLOCKED, r.GONE, r.NEEDS_CLAUDE, "companies seeded",
              "companies re-read silently (careers page changed)",
              "companies re-read silently (role ids changed)",
-             "roles open", "roles checked", "roles to check again", "roles sent to check by hand",
+             "roles at other companies skipped", "careers pages dropped (other companies' roles)",
+             "careers pages dropped (not a list of jobs)",
+             "roles open", "roles skipped (blocked, general application or intern)",
+             "roles checked", "roles to check again", "roles sent to check by hand",
+             "roles the job feed already sent",
              "roles dropped (ad unreadable)",
              "new roles", "instant alerts", "roles in digest"]
     parts = [f"{counts[k]} {k}" for k in order if counts.get(k)]

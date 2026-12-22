@@ -9,46 +9,40 @@ This repo belongs to Jay, a Principal Consultant at a crypto recruitment agency 
 - Never push to `main`. Open a pull request for every change so Jay can approve it.
 - Before opening a PR, run the changed scraper in dry-run mode and show Jay a sample of what it would send.
 
-## Current phase: pause until Monday 21 Dec 2026 (Jay, 16 Dec)
+## Current work (Jay, 22 Dec 2026)
 
-Jay wants a few days of real alerts before anything else changes. Until Monday 21 Dec:
+The pause ended on 21 Dec. Standing rules:
 
-- **Only fix things that break.** No new features. One exception, asked for by Jay on 16 Dec: the morning email (build step 5, see "Morning email" below).
 - **Every time Jay sends a message, first check the latest scheduled runs** of all three workflows (Web3 Job Scraper, BD Trigger Watcher and the dry run) and tell him if anything failed.
 - **Keep this file up to date** with every rule agreed with Jay, so a fresh session can pick up from it.
-- **Repo privacy:** Jay has a note (16 Dec) on what going private changes, the Actions minutes it costs and the Patch app fix. He decides after the pause. Change nothing until he does.
+- **Repo privacy:** Jay chose to leave the repo public for now, and accepts that the committed digests are public. Change nothing until he decides otherwise.
 
-After the pause, in this order:
+Jay's 22 Dec fixes, in this order:
+
+1. **PR A (his items 1 to 5): built.** The company comes from the job, pages that aren't jobs are skipped, the Blocked tab, one copy per role, and the finder's wording. The rules are in the sections below.
+2. **PR B (his items 6 to 8): the Patch split**, agreed on 17 Dec and partly built (the work is stashed on the branch). It replaces the 17 Dec idea of a Rust-only section at the bottom of Jay's digest.
+   - **Patch column** on the Targets and Clients tabs, Jay or Hugo. Jay if the company has a board on jobs.solana.com, a Solana program, or Solana, SVM or Anchor in its recent ads, otherwise Hugo. "check" with a note in Evidence when unsure. A value Jay types always wins.
+   - **January plan:** Jay pastes his list into a "Plan" tab (company, also known as, website, Patch). Each one goes on the Targets tab with that Patch, or has its Patch set on the Clients tab if it's already a client. Never commit the list.
+   - **Jay's feed:** a role comes to him if (a) the title or ad mentions Solana, SVM or Anchor (the framework), at any company, or (b) the company's Patch is Jay, or (c) the company is on jobs.solana.com and isn't marked Hugo. Engineering roles first, everything else at the bottom under "Other roles at Solana companies". Tags, struggling flags and send-once stay.
+   - **No 3-month limit at Jay's Solana companies** (Jay, 22 Dec): roles that reach him by (b) or (c) show "open since Apr 2024 (32 months)" instead. Roles that only reach him by (a) keep the 3-month rule. One catch-up attachment, sent once: every role still open at his Solana companies, open over 3 months, that he wasn't sent in the last four weeks. The replay reports the count first.
+   - **Hugo's feed:** his Rust rules, minus anything that goes to Jay, plus the Rust roles that used to come only to Jay. CLIENT, PAST CLIENT and TARGET tags in his Telegram only (never in committed files or logs), with Jay's own clients shown as JAY'S CLIENT. Engineering roles first.
+   - **A tag from the loose name match says "check"** (Jay, 17 Dec), in every feed. A company was tagged as a past client because its short name matched a longer name on the Clients tab, like "X" against "X Protocol". A tag that comes only from the looser match (which drops words like Protocol and Labs) says "check" until Jay confirms it by adding the exact name to the Clients tab.
+   - **Nomic Foundation** shows "CLIENT (check)" in Hugo's feed until Jay adds "Nomic Foundation" as its own row on the Clients tab.
+   - **Watcher:** only Patch = Jay companies. No watcher for Hugo yet.
+   - **Before merging:** a dry run against the 16 Dec backlog that says how many roles stay with Jay, move to Hugo and drop, and lists every company marked Jay or "check" for him to review.
+
+Then, in this order:
 
 1. The monthly cost of the Claude step (reading the careers pages that wait for it), worked out from the real runs.
 2. The job board audit report (report only, no code changes).
-
-Jay will bring a batch of fixes from the real alerts at the same time. Already agreed for that batch:
-
-- **Skip general applications** (Jay, 16 Dec), such as "Don't See A Perfect Fit?". They aren't real roles.
-- **Skip intern and campus roles** (Jay, 16 Dec), such as "Campus Python Software Engineer (Intern)".
-- **Name the careers pages that failed** (Jay, 16 Dec). The first real watcher run after #7 had 14 failed, up from 4. The log can't name them (counts only), so give Jay the list another way, for example in the Sheet.
-- **Remember careers pages Jay rejected** (Jay, 16 Dec). On 16 Dec Jay checked every "needs Jay" row. Where the guess was wrong and he found no careers page, he deleted the Careers URL. At the 30-day recheck, `discover()` would suggest the same wrong page again. The fix:
-  - The finder keeps the page it suggested for each row.
-  - A page Jay deleted or replaced is never suggested again for that company.
-  - The rows he already cleared become "no careers page", with "Jay checked, no careers page" in Evidence.
-  - Job board lookups and the monthly recheck keep running, so a real page or listing that appears later is still found.
-- **Mute Solana Foundation "Language Lead" roles** (Jay, 17 Dec). 17 of them were in the 16 Dec backlog.
-- **Drop posts from recruitment agencies** (Jay, 17 Dec). Keep a list of agencies Jay can add to himself, for example a Sheet tab, so it needs no PR. Gazelle Global looks like one. Check it is an agency before adding it.
-- **The Ashby board `rain` is Rain (rain.xyz)** (Jay, 17 Dec). The same role came through twice, once named "Rain.fi", which is a different company (part of Jupiter). Name that board Rain, so the copies merge under the right company.
-- **Add Jay's January plan companies to the Targets tab** (Jay, 17 Dec). They are on his Org maps Sheet. One of them came through as NEW on 16 Dec.
-- **A tag from the loose name match says "check"** (Jay, 17 Dec). A company was tagged as a past client because its short name matched a longer name on the Clients tab, like "X" against "X Protocol". A tag that comes only from the looser match (which drops words like Protocol and Labs) is marked "check" until Jay confirms it, for example by adding the exact name to the Clients tab.
-- **Rust-only roles outside Solana go in their own section at the bottom of Jay's digest** (Jay, 17 Dec). These are roles that match on Rust only, with no Solana or Anchor mention, at companies outside the Solana ecosystem, such as Coinbase, Circle, Ripple and Chainalysis.
-- **Clean up the market map (`jay_personal`)** (Jay asked on 17 Dec, so this is allowed). It should no longer show:
-  - Engineering and design roles, such as a DevOps role at Phantom and a designer role at Mysten.
-  - Talent network posts, such as "Connect with a16z crypto talent team".
-  - Titles with the whole ad pasted in, as seen in a Symmetry role. Fix the title instead.
-  - Roles with no company name. Fill the name in from the original ad, or drop the role.
-
-Also agreed for after the pause (new features, Jay 17 Dec):
-
-- **A "Market map" tab in the Sheet.** Append each market map role as a row: company, role, location, link, date first seen.
-- **Flag in-house recruiter and Head of People hires** at Jay's clients and targets in his Solana feed. They are a BD signal, so show them even when the ad doesn't mention Solana or Rust (confirm this with Jay when building).
+3. **Name the careers pages that failed** (Jay, 16 Dec). The first real watcher run after #7 had 14 failed, up from 4. The log can't name them (counts only), so give Jay the list another way, for example in the Sheet.
+4. **Clean up the market map (`jay_personal`)** (Jay asked on 17 Dec, so this is allowed). It should no longer show:
+   - Engineering and design roles, such as DevOps and designer roles.
+   - Talent network posts (general applications are now skipped for every feed, see "One role, once").
+   - Titles with the whole ad pasted in, as seen in a Symmetry role. Fix the title instead.
+   - Roles with no company name. Fill the name in from the original ad, or drop the role.
+5. **A "Market map" tab in the Sheet** (Jay, 17 Dec). Append each market map role as a row: company, role, location, link, date first seen.
+6. **Flag in-house recruiter and Head of People hires** (Jay, 17 Dec) at Jay's clients and targets in his Solana feed. They are a BD signal, so show them even when the ad doesn't mention Solana or Rust (confirm this with Jay when building).
 
 ## What's in this repo
 
@@ -58,7 +52,7 @@ Also agreed for after the pause (new features, Jay 17 Dec):
 | `bd-watcher/` | Finds each target company's careers page (`discovery.py`), then checks it twice a day and alerts on new roles that match Jay's rule (`watch.py`, `readers.py`). Run by `.github/workflows/bd-watcher.yml`. How it works: `bd-watcher/README.md`. |
 | `send_telegram.py`, `send_email.py` | Send the feed's digests to Telegram. Everything that reaches Jay's own chats (never Hugo's) is also copied, and the last step of each workflow emails the copies to Jay. |
 | `run_guard.py` | Makes the feed run once a day: the 06:43 morning run, or the late backup schedule if the morning run failed (see "Morning email"). |
-| `sheet.py`, `company_names.py` | The Google Sheet (Targets, Clients, Memory, Test run and About tabs) and how company names are matched. |
+| `sheet.py`, `company_names.py` | The Google Sheet (Targets, Clients, Blocked, Watcher memory, Test run and About tabs) and how company names are matched. |
 | `.github/workflows/scraper-dry-run.yml` | Runs on every push to a branch: offline tests, a dry run of the feed and the board audit. Sends and saves nothing. |
 | `tests/` | Offline tests. Made-up company names only. |
 | `raises_scraper.py` | Funding raises scraper. It is no longer scheduled because it was removed from `scraper.yml` on 13 Apr 2026. |
@@ -69,7 +63,7 @@ Jay's own web app (the "Patch app") reads `jobs_digest.txt` through its raw GitH
 
 ## Known problems (found Dec 2026)
 
-Status on 16 Dec 2026: 1 to 7 are fixed (PRs #1 to #7). 8 and 9 are open (build order steps 4 and 6). Newer known issues are listed after them.
+Status on 22 Dec 2026: 1 to 7 are fixed (PRs #1 to #7). 8 and 9 are open (build order steps 4 and 6). Newer known issues are listed after them.
 
 1. **Wrong boards.** In the `CRYPTO_COMPANIES_*` lists:
    - "Render Network" points at Ashby `render`, which is almost certainly Render the cloud host.
@@ -90,7 +84,9 @@ Newer, still open (16 Dec 2026):
 
 - **7 of the 22 Getro job boards can't be read by the finder** from GitHub. Two are down for the daily feed too: jobs.safary.club answers 404, and jobs.delphiventures.io no longer resolves (the Delphi test case below depends on it). The others are read by the feed's older page reader but don't give the finder their company list. Rows with no match are tried again each run without a message. For the job board audit.
 - **Scheduled runs start late,** often by hours (a 15:30 UTC watcher run has started at 02:30 the next day, and the 08:00 UTC feed anywhere from 16:00 that day to 04:00 the next). Since 16 Dec the morning runs are started by a scheduled task instead (see "Morning email"). The afternoon watcher run is still a GitHub schedule.
-- **36 watched companies wait for the Claude step,** which is counted but not switched on. See the current phase.
+- **53 watched companies wait for the Claude step** (21 Dec), which is counted but not switched on. See "Current work".
+- **The watcher reads about two thirds of the watched companies** on each run (139 to 141 of 208 to 209 on 19 to 21 Dec). The rest fail, are blocked or gone, or wait for the Claude step.
+- **More than half of the feed's full-ad reads fail** (95 of 159, 73 of 101 and 96 of 128 on 19 to 21 Dec). For the job board audit.
 - **The Proposals tab** (step 3) isn't built yet.
 
 ## Rules for Jay's job feed (profile `jay`)
@@ -104,7 +100,7 @@ Further rules:
 
 - **Any role type counts:** engineering, CTO, marketing, ops, legal and so on.
 - **Read the full description for every source.** Follow aggregator and Getro links through to the original ad (usually on the company's ATS) and fetch the description from there. Fill in missing company names from the original ad.
-- **De-duplicate** by company plus normalised title.
+- **De-duplicate** by company plus normalised title, then join copies that point to the same original ad (see "One role, once").
 - **Tag every role** as one of:
   - **CLIENT**: a Plexus client. Still shown.
   - **TARGET**: on the target list.
@@ -140,6 +136,20 @@ These predate the 3-month rule. A "must stay" role posted more than 3 months ago
 - Turnkey Account Executive
 - Ondo Senior Backend Engineer
 - the Solana Data Scientist listing
+
+## One role, once, under the right company (Jay, 22 Dec 2026)
+
+These apply to every feed (`jay`, `hugo`, `jay_personal`) and the BD watcher.
+
+- **The company comes from the job itself,** never from the board or page it was found on. A job board sometimes files roles under the wrong company. One VC job board has an entry called "Solana" holding several Solana companies' roles. When an entry holds roles whose apply links name two or more other companies, or an apply link is a company's page on another job board, each role takes the company in its apply link (a Getro company page, or an Ashby, Greenhouse or Lever board). A role in such an entry whose link names no company gets a guess from the link's website, or no company.
+- Old seen ids made with the wrong name still count, so a role isn't sent again because its name was fixed. The same goes for a renamed board (`FORMER_NAMES` in the feed's code).
+- **Glued names:** the Ethereum Job Board puts the company first in some links, so "X Senior Rust Engineer" was taken as the company. The title's words come off either end of the link, and as a safety net a company name ending with the role's title loses it.
+- **Counters in names:** cryptojobslist adds a number to repeated links ("...-at-x-1"), which made names like "X 1". The number comes off, and ids made with it still count as seen.
+- **The Blocked tab** in the Sheet (columns Company, Title starts with, Why): companies and title starts that never reach anyone. Jay adds rows himself, with no PR. A company also blocks names that start with the same words. It was filled once with our own agency's ads, Gazelle Global (an agency) and the title "Language Lead" (annotation gigs, not real roles). A row Jay deletes stays deleted. On a day the Sheet can't be read, those three apply. The feed's run step has the two Sheet secrets for this, and its log prints counts only.
+- **General applications are skipped** (Jay, 16 Dec), such as "Don't See A Perfect Fit?", "General Application" and "Join our talent network".
+- **Intern, campus and student roles are skipped** (Jay, 16 Dec). Whole words only, so "International" and "Internal" roles stay.
+- **One copy per role.** Copies are joined by company plus title, then by the original ad they point to (an Ashby, Greenhouse or Lever ad, or a Getro company job page, never a careers home page that many roles share).
+- **The feed and the watcher share one record.** The watcher skips a role the feed already sent (Jay's `seen_jobs.json`, same id). Every role the watcher sends is written to its memory tab ("sent" rows), and the feed reads those just before picking Jay's roles, so whichever runs first sends the role and the other doesn't. They are never added to the public `seen_jobs.json`.
 
 ## Growing the target list
 
@@ -183,6 +193,21 @@ Never exclude anyone automatically.
 - A careers page Jay confirmed that has gone is reported to him once, not on every run. He hears again only for a different page, or if it comes back and goes again.
 - Boards that couldn't be read never send a summary on their own.
 
+**Pages that aren't the company's jobs** (Jay, 22 Dec 2026):
+
+- Each role the watcher reads carries its employer when the page says (the page's job data, the job board's company, or the apply link). Roles at other companies are skipped and counted.
+- A page where most roles, and at least 3, belong to other companies is a job board, not the company's careers page (this is how cryptojobslist roles, and every jobs.solana.com role, came through under one company's name). A careers page whose feed is a blog, or a page on a job board whose feed lists every company's roles, isn't one either. The watcher clears the row's careers page and adds it to Rejected pages, and the finder looks again on its next run (where the job board lookup can find the company's own listing). Pages Jay confirmed are never dropped. Test runs change nothing.
+- The watcher's message names each dropped page's company and the reason, once (the page is then in Rejected pages, so it isn't read or suggested again). A test run writes that message to the Test run tab.
+- Every reader skips links to blog, news, press and research posts, and menu links like "See all jobs".
+
+**Pages the finder never suggests again** (Jay, 16 Dec 2026):
+
+- The Targets tab has two more columns. Suggested page is the page the finder last put in Careers URL. Rejected pages holds pages never to suggest again for that company (separated by spaces).
+- A page Jay deletes or replaces goes into Rejected pages. So does a page the watcher dropped.
+- A "needs Jay" row whose Careers URL Jay cleared becomes "no careers page", with "Jay checked, no careers page" in Evidence. This also covered the rows he cleared on 16 Dec. Job board lookups and the monthly recheck keep running. A page found at a recheck after Jay checked there was none goes to "needs Jay", never straight to watching.
+
+**The finder's summary** says "2 newly watched this run, 209 watched in all" (Jay, 22 Dec: "2 watching" read like the watcher only watched 2). The total watched never sends a summary on its own.
+
 **Company names in the Sheet** (16 Dec 2026):
 
 - Rows are matched by exact name first, the same way as the CLIENT and TARGET tags. "X Labs" and "X Foundation" are two companies with their own rows. The looser match (which drops words like Labs, Foundation and Protocol) is only the fallback. Before 16 Dec the loose match came first, so a pair could share one row. Such a row is looked at again once.
@@ -194,7 +219,8 @@ Never exclude anyone automatically.
 
 Jay wants everything in his inbox by 8:30 UK time so he can use it for the day.
 
-- **The morning runs start at 06:43 UK time.** A Claude scheduled task ("Morning runs for Jay's email") starts the feed and the watcher through GitHub's "run workflow" button, because GitHub's own schedules start hours late. The feed takes about 20 minutes and the watcher about 8, so the emails arrive around 07:05 to 07:15.
+- **The morning runs start at 06:43 UK time.** A Claude scheduled task ("Morning runs for Jay's email (this session)") starts the feed and the watcher through GitHub's "run workflow" button, because GitHub's own schedules start hours late. The feed takes about 20 minutes and the watcher about 8, so the emails arrive around 07:05 to 07:15.
+- **The task fires into this working session** (since 22 Dec), not a fresh session each morning. The first task started fresh sessions that couldn't reach the repo, so it failed every day from 18 to 22 Dec. That task is switched off, not deleted. If this session is busy at 06:43, the start waits until it is free.
 - **The feed runs once a day** (fixed 17 Dec). A feed day starts at 06:00 UK time. `run_guard.py` skips a run when the feed already finished successfully since then. So the 06:43 morning run always runs, and the old 08:00 UTC schedule, which starts 8 to 20 hours late, is only a backup that runs on a day the morning run failed. (The first rule, "not in the last 20 hours", let the late backup run every evening and would have skipped every morning run.) This also keeps the Patch app's `jobs_digest.txt` from being replaced by a near-empty second digest. A run started by hand with "force" ticked always runs.
 - **The watcher's morning schedule (06:30 UTC) was removed**, because the 06:43 task replaces it. Its 15:30 UTC schedule stays for the afternoon run.
 - **One email per run, a copy of Jay's Telegram.** Everything sent to Jay's own chats (his feed, the market map, and the watcher's alerts and summaries) is copied, never Hugo's. Backlog files come as attachments. A run that sends Jay nothing sends no email. Subjects are "Job feed, Thu 17 Dec 07:05" and "BD watcher, Thu 17 Dec 06:52". Telegram keeps working as before.

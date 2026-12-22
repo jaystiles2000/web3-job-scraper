@@ -47,6 +47,28 @@ FAILED = "failed"
 BLOCKED = "blocked"
 GONE = "gone"
 NEEDS_CLAUDE = "needs Claude"
+# The page isn't a list of jobs (Jay, 22 Dec 2026): its feed is the blog's.
+# The watcher drops the page and the finder looks for another.
+NOT_JOBS = "not a job page"
+
+# Links to posts, not jobs: a careers page's feed that is really the blog's.
+_POST_LINK_RE = re.compile(r"/(?:blog|news|press|research|insights|articles?|posts?|updates|events|"
+                           r"announcements?|newsroom|media|stories|podcasts?)(?:/|$)", re.IGNORECASE)
+# Sites that list many companies' roles. Their feeds hold every company's
+# roles, so they never count as one company's list of jobs (Jay, 22 Dec 2026).
+JOB_SITE_RE = re.compile(r"cryptojobslist|web3\.career|cryptocurrencyjobs|remote3|jobstash|cryptojobs\.|"
+                         r"crypto\.jobs|wellfound|linkedin|indeed|getro|" +
+                         "|".join(re.escape(urlparse(u).netloc) for _, _, u in w.GETRO_BOARDS), re.IGNORECASE)
+
+
+def on_job_site(url: str) -> bool:
+    return bool(JOB_SITE_RE.search(urlparse(url or "").netloc))
+
+
+# Links that point to a job ad.
+_JOB_LINK_RE = re.compile(r"/(?:careers?|jobs?|positions?|openings?|vacanc(?:y|ies)|roles?|join(?:-us)?|"
+                          r"opportunities|apply|hiring|work-with-us|o)(?:/|$|\?)|[?&](?:gh_jid|job|jobid)=",
+                          re.IGNORECASE)
 
 
 @dataclass
@@ -58,13 +80,30 @@ class Result:
     fingerprint: str = ""     # and a short hash of it, to spot changes
 
 
-def _job(title, url, posted="", location="", external_id="") -> dict | None:
+def _job(title, url, posted="", location="", external_id="", employer="") -> dict | None:
+    """One role. employer is the company the page says the role belongs to,
+    when it says (a job board or the job's own data). The watcher compares
+    it with the row's company (Jay, 22 Dec 2026)."""
     title = w.clean(str(title or ""))
     url = str(url or "").strip()
     if not title or not url:
         return None
-    return {"title": title, "url": url, "posted_at": w._to_iso_date(posted) if posted else "",
-            "location": w.clean(str(location or "")), "external_id": str(external_id or "")}
+    job = {"title": title, "url": url, "posted_at": w._to_iso_date(posted) if posted else "",
+           "location": w.clean(str(location or "")), "external_id": str(external_id or "")}
+    if employer and str(employer).strip():
+        job["employer"] = w.clean(str(employer))
+    return job
+
+
+def is_post_link(url: str) -> bool:
+    """A blog, news or press post rather than a job ad."""
+    return bool(_POST_LINK_RE.search(urlparse(url or "").path))
+
+
+def _not_a_job(job: dict) -> bool:
+    title = job["title"].lower().strip()
+    return (len(title) < 5 or title in w.JUNK_TITLES or title in w.JUNK_JOB_TITLES
+            or is_post_link(job["url"]))
 
 
 def _get(url: str, render: bool = False) -> tuple[d.Page | None, Result | None]:
@@ -92,7 +131,9 @@ def _get_json(url: str):
 
 
 def _clean_list(jobs) -> list[dict]:
-    return [j for j in jobs if j]
+    """Drop empty entries and anything that isn't a job: blog and news posts,
+    and menu links like "See all jobs"."""
+    return [j for j in jobs if j and not _not_a_job(j)]
 
 
 # ---------------------------------------------------------------------------
@@ -238,12 +279,25 @@ def _rss_jobs(feed_text: str) -> list[dict]:
         when = e.get("published_parsed") or e.get("updated_parsed")
         jobs.append(_job(e.get("title"), e.get("link"), time.strftime("%Y-%m-%d", when) if when else "", "",
                          e.get("id") or e.get("link")))
-    return _clean_list(jobs)
+    return [j for j in jobs if j]
+
+
+def _looks_like_jobs(jobs: list[dict]) -> bool:
+    """A feed whose entries link to job ads. A blog's feed (Jay, 22 Dec
+    2026: one careers page linked its blog's feed) links to posts."""
+    if not jobs:
+        return True                  # an empty feed: no roles open right now
+    jobby = sum(1 for j in jobs if (_JOB_LINK_RE.search(j["url"]) or w._ats_match(j["url"]))
+                and not is_post_link(j["url"]))
+    return jobby * 2 >= len(jobs)
 
 
 def _rss(url: str, platform: str, board: str):
     if platform == "Teamtailor" and board:
         feed_url = f"https://{board}.teamtailor.com/jobs.rss"
+    elif on_job_site(url):
+        # Its feed lists every company's roles, with no way to tell whose.
+        return Result(NOT_JOBS, note="the careers page is on a job board, whose feed lists every company's roles")
     else:
         page, bad = _get(url)
         if bad:
@@ -255,7 +309,10 @@ def _rss(url: str, platform: str, board: str):
     page, bad = _get(feed_url)
     if bad:
         return bad
-    return Result(READ, _rss_jobs(page.text))
+    jobs = _rss_jobs(page.text)
+    if platform != "Teamtailor" and not _looks_like_jobs(jobs):
+        return Result(NOT_JOBS, note="the careers page's feed is a blog, not a list of jobs")
+    return Result(READ, _clean_list(jobs))
 
 
 def _in_order(obj):
@@ -283,8 +340,11 @@ def _jsonld(url: str):
         for node in _in_order(data):
             kind = node.get("@type")
             if kind == "JobPosting" or (isinstance(kind, list) and "JobPosting" in kind):
+                org = node.get("hiringOrganization")
+                employer = org.get("name", "") if isinstance(org, dict) else org if isinstance(org, str) else ""
                 jobs.append(_job(node.get("title"), node.get("url") or page.url, node.get("datePosted"),
-                                 "", node.get("identifier") if isinstance(node.get("identifier"), str) else ""))
+                                 "", node.get("identifier") if isinstance(node.get("identifier"), str) else "",
+                                 employer=employer))
     return Result(READ, _clean_list(jobs))
 
 
@@ -298,9 +358,13 @@ def quiet():
 
 
 def _getro(url: str):
+    """A Getro job board used as a careers page. Each role keeps the company
+    the board files it under, so a whole job board (every company's roles)
+    is spotted by the watcher instead of sent under one company's name."""
     with quiet():
         jobs = w._getro("", "a careers page", url)
-    return Result(READ, _clean_list(_job(j.get("title"), j.get("url"), j.get("posted_at"), j.get("location"))
+    return Result(READ, _clean_list(_job(j.get("title"), j.get("url"), j.get("posted_at"), j.get("location"),
+                                         employer=j.get("company", ""))
                                     for j in jobs))
 
 
@@ -322,13 +386,18 @@ def _getro_board(url: str):
         return Result(FAILED, note="not a job board page")
     origin = "{0.scheme}://{0.netloc}".format(urlparse(url))
     records = d.board_jobs(d.BoardCompany(d.domain(origin), origin, cid, int(org), "", "", 0))
+    pairs = [(job, item) for job, item in ((w._getro_record_to_job(item, "a job board", origin + "/jobs"), item)
+                                           for item in records) if job]
+    # A board entry can hold several companies' roles (one called "Solana"
+    # does). Each role then takes the employer in its apply link.
+    w.fix_getro_employers([job for job, _ in pairs], urlparse(origin).netloc)
     jobs = []
-    for item in records:
-        job = w._getro_record_to_job(item, "a job board", origin + "/jobs")
-        if not job:
-            continue
+    for job, item in pairs:
         original = job.get("apply_url") or job["url"]
-        one = _job(job["title"], original, job.get("posted_at"), job.get("location"), external_id=item.get("id"))
+        # The listing is the row's company by how the finder matched it, so a
+        # role names another employer only when its apply link says so.
+        one = _job(job["title"], original, job.get("posted_at"), job.get("location"), external_id=item.get("id"),
+                   employer=job.get("company", "") if job.get("_board_company") is not None else "")
         if one and original != job["url"] and not w._ats_match(original):
             # The company's own page often can't be read, but the board
             # usually keeps a copy of the ad. The Solana/Rust check reads

@@ -39,8 +39,15 @@ TARGETS_TAB = "Targets"
 CLIENTS_TAB = "Clients"
 MEMORY_TAB = "Watcher memory"
 
+# Suggested page: the careers page the finder last put in Careers URL.
+# Rejected pages: pages never to suggest again for that company, because Jay
+# deleted or replaced them, or the watcher found they weren't the company's
+# list of jobs (Jay, 16 and 22 Dec 2026).
+SUGGESTED_COL = "Suggested page"
+REJECTED_COL = "Rejected pages"
 TARGET_COLUMNS = ["Company", "Source", "Website", "Careers URL", "Platform", "How read",
-                  "Confidence", "Evidence", "Status", "Last checked", "Jay's notes", "Sector"]
+                  "Confidence", "Evidence", "Status", "Last checked", "Jay's notes", "Sector",
+                  SUGGESTED_COL, REJECTED_COL]
 MEMORY_COLUMNS = ["Company", "Kind", "Key", "Value", "Updated"]
 CLIENT_COLUMNS = ["Company", "Status", "Notes", "Sector"]
 
@@ -63,6 +70,17 @@ OFF = "off"   # a Targets Status the watcher never watches (the same word as dis
 # with File, Import in Google Sheets. Used once, then renamed.
 SECTOR_IMPORT_TABS = {"sectors", "company_sectors", "company sectors"}
 SECTOR_USED_TAB = "Sectors (used)"
+# Jay, 22 Dec 2026: companies and titles never sent, in any feed or watcher
+# alert. Jay adds rows himself, with no code change. Filled once, when the
+# tab is first made. The same rows are the built-in list for a day the Sheet
+# can't be read.
+BLOCKED_TAB = "Blocked"
+BLOCKED_COLUMNS = ["Company", "Title starts with", "Why"]
+BLOCKED_SEED = [
+    {"Company": "Plexus Resource Solutions", "Title starts with": "", "Why": "our own ads"},
+    {"Company": "Gazelle Global", "Title starts with": "", "Why": "a recruitment agency"},
+    {"Company": "", "Title starts with": "Language Lead", "Why": "annotation gigs, not real roles"},
+]
 TEST_RUN_TAB = "Test run"
 TEST_RUN_COLUMNS = ["Date", "Message"]
 
@@ -108,10 +126,14 @@ ABOUT_TEXT = [
     ["To stop watching a company, set its Status here to 'off'. Deleting a current client's row doesn't stick, because current clients are always added back."],
     ["Status 'no careers page' is rechecked monthly. Status 'blocked' means a bot check, which is never bypassed."],
     ["Rows with no careers page, no website, a bot check or needing you are also looked up on jobs.solana.com and the VC job boards the feed reads. If one lists roles there, it's watched there. A missing website is filled in from jobs.solana.com when a company has exactly the same name there (marked 'check')."],
+    ["Suggested page: the careers page the finder last put in Careers URL. If you delete or replace that page, it goes into Rejected pages and is never suggested again for that company. If you delete it from a 'needs Jay' row, the row becomes 'no careers page' (job boards are still checked, and the website again monthly)."],
+    ["Rejected pages: pages never suggested again for that company. The watcher adds a page here too when it lists other companies' roles (a job board) or its feed is a blog. You can add or remove pages, separated by spaces."],
     ["Jay's notes is yours. The watcher never writes in it."],
     [""],
     ["Sector (Clients and Targets tabs) is yours too. It was filled once from your Company_Sectors file where the name matched exactly. Blank means no match. Fill or change it by hand. The watcher never writes in it again."],
     ["Sectors (used): the file that filled it. Safe to delete."],
+    [""],
+    ["Blocked: companies and titles that never reach you, in any feed or watcher alert. One per row: a Company (it also blocks names that start with the same words, like 'Nova' blocks 'Nova Labs'), or a 'Title starts with' (like 'Language Lead'). Why is for your notes. Add or delete rows any time. The next run uses them."],
     [""],
     ["Watcher memory: the watcher's own notes (jobs already seen, cooldowns). Please don't edit it."],
     ["Test run: what the last test run would have sent you on Telegram. Safe to ignore or clear."],
@@ -307,6 +329,19 @@ class Sheet:
     def targets(self) -> Tab:
         return Tab(self._worksheet(TARGETS_TAB, len(TARGET_COLUMNS)), TARGET_COLUMNS)
 
+    def blocked(self) -> list[dict]:
+        """The Blocked tab's rows. Made and filled with BLOCKED_SEED the first
+        time, then it is Jay's: a row he deletes stays deleted."""
+        try:
+            ws, fresh = self.book.worksheet(BLOCKED_TAB), False
+        except Exception:  # gspread.WorksheetNotFound
+            ws, fresh = self.book.add_worksheet(title=BLOCKED_TAB, rows=100, cols=len(BLOCKED_COLUMNS)), True
+        tab = Tab(ws, BLOCKED_COLUMNS)
+        if fresh:
+            tab.records()                 # writes the header
+            tab.append(BLOCKED_SEED)
+        return [{c: (rec.get(c) or "").strip() for c in BLOCKED_COLUMNS} for rec in tab.records()]
+
     def memory(self) -> Tab:
         return Tab(self._worksheet(MEMORY_TAB, len(MEMORY_COLUMNS)), MEMORY_COLUMNS)
 
@@ -348,6 +383,10 @@ class Sheet:
         allowed = {k: v for k, v in changes.items() if k not in JAY_ONLY_COLUMNS}
         if rec.get("Confidence", "").strip().lower() == CONFIRMED.lower():
             allowed = {k: v for k, v in allowed.items() if k in CONFIRMED_ROW_COLUMNS}
+        if "Careers URL" in allowed:
+            # Remember what the finder suggested, so a page Jay deletes or
+            # replaces is never suggested again.
+            allowed[SUGGESTED_COL] = allowed["Careers URL"]
         changed = {k: v for k, v in allowed.items() if str(rec.get(k, "")) != str(v)}
         tab.update_cells(rec["_row"], changed)
         return True

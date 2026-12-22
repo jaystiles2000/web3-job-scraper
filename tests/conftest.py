@@ -120,6 +120,12 @@ class FakeWeb:
         return FakeResponse(url, data=answer(json or {})) if answer else FakeResponse(url, text="", status=404)
 
 
+@pytest.fixture(autouse=True)
+def built_in_blocklist(monkeypatch):
+    """Each test starts with the built-in block list, not one a test set."""
+    monkeypatch.setattr(w, "BLOCKLIST", None)
+
+
 @pytest.fixture
 def web(monkeypatch):
     fake = FakeWeb()

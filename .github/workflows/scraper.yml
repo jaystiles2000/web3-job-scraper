@@ -61,6 +61,11 @@ jobs:
       - name: Run job scraper
         if: steps.guard.outputs.run == 'true'
         run: python web3_job_scraper.py
+        env:
+          # Only to read Jay's Blocked tab (22 Dec 2026). The log prints
+          # counts only, never what the tab holds.
+          GOOGLE_SERVICE_ACCOUNT_JSON:    ${{ secrets.GOOGLE_SERVICE_ACCOUNT_JSON }}
+          SHEET_ID:                       ${{ secrets.SHEET_ID }}
 
       - name: Send per-profile digests to Telegram
         # send_telegram.py adds CLIENT / TARGET / NEW tags to Jay's digest at
