@@ -865,6 +865,24 @@ def is_real_job(title: str, url: str) -> bool:
 # Scrapers
 # ---------------------------------------------------------------------------
 
+def company_from_slug(slug: str, title: str) -> str:
+    """The company in a link like /jobs/senior-rust-engineer-nova or
+    /jobs/nova-senior-rust-engineer: the slug without the title's words at
+    either end (Jay, 22 Dec 2026: the company came first in some links, so
+    "Nova Senior Rust Engineer" was taken as the company)."""
+    words = re.sub(r"[^a-z0-9]", " ", (title or "").lower()).split()
+    parts = [p for p in (slug or "").lower().split("-") if p]
+    while parts and parts[-1].isdigit():
+        parts.pop()                       # an id at the end
+    vocab = set(words)
+    for end in (-1, 0):                   # the end first, then the start
+        n = 0
+        while len(parts) > 1 and n < len(words) and parts[end] in vocab:
+            parts.pop(end)
+            n += 1
+    return " ".join(parts).title() if parts and not set(parts) <= vocab else ""
+
+
 def scrape_ethereumjobboard() -> list[dict]:
     jobs, seen_urls = [], set()
     r = get("https://www.ethereumjobboard.com/jobs")
@@ -882,26 +900,10 @@ def scrape_ethereumjobboard() -> list[dict]:
         # Format: /jobs/job-title-words-company-name
         # Strategy: title words are known, remainder is company
         slug = href.rstrip("/").split("/")[-1]
-        title_slug = re.sub(r"[^a-z0-9]", "-", title.lower())
-        # Remove title portion from slug to get company
-        company = ""
-        # Try to find company by removing title-like prefix from slug
-        title_words = set(re.sub(r"[^a-z]", " ", title.lower()).split())
-        slug_parts = slug.split("-")
-        # Find where title words end and company begins
-        company_parts = []
-        title_matched = 0
-        for i, part in enumerate(slug_parts):
-            if part in title_words and title_matched < len(title_words):
-                title_matched += 1
-            else:
-                company_parts = slug_parts[i:]
-                break
-        if company_parts:
-            company = " ".join(company_parts).title()
-            # Clean up known noise
-            if company.lower() in {"remote", "global", "worldwide", "full", "time"}:
-                company = ""
+        company = company_from_slug(slug, title)
+        # Clean up known noise
+        if company.lower() in {"remote", "global", "worldwide", "full", "time"}:
+            company = ""
         if is_real_job(title, href) and not is_intern(title):
             jobs.append({"title": title, "company": company, "url": href,
                          "source": "EthereumJobBoard"})
@@ -1121,6 +1123,130 @@ def _getro_record_to_job(item: dict, display: str, base_url: str):
     return job
 
 
+# ---------------------------------------------------------------------------
+# The employer comes from the job itself (Jay, 22 Dec 2026)
+# ---------------------------------------------------------------------------
+# Job boards sometimes file roles under the wrong company. Electric
+# Capital's board lists roles from several Solana companies under one entry
+# called "Solana". The apply link names the real employer: a company page on
+# another job board, or the company's own Ashby, Greenhouse or Lever board.
+
+_GETRO_JOB_PAGE_RE = re.compile(r"https?://([^/]+)/companies/([^/?#]+)/jobs/\d+", re.IGNORECASE)
+# Sites that host other companies' ads or forms, so their name says nothing
+# about the employer.
+_NOT_AN_EMPLOYER_RE = re.compile(
+    r"linkedin|wellfound|angel\.co|indeed|glassdoor|notion|google|typeform|airtable|jotform|tally\.so|"
+    r"lu\.ma|twitter|x\.com|t\.me|telegram|discord|github|medium|substack|workable|bamboohr|rippling|"
+    r"gusto|breezy|recruitee|teamtailor|pinpoint|smartrecruiters|personio|jobvite|icims|workday|"
+    r"getro|ashbyhq|greenhouse|lever\.co|bit\.ly|web3\.career|cryptojobslist|cryptocurrencyjobs",
+    re.IGNORECASE)
+
+
+def _compact(name: str) -> str:
+    return re.sub(r"[^a-z0-9]", "", (name or "").lower())
+
+
+def same_company(a: str, b: str) -> bool:
+    """True when two spellings name one company: "Kite DAO" and kite-dao,
+    "Nova" and nova-careers, "Nova" and "Nova Foundation"."""
+    ka, kb = _compact(apply_company_fixes(a)), _compact(apply_company_fixes(b))
+    if not ka or not kb:
+        return False
+    if ka == kb:
+        return True
+    short, longer = sorted((ka, kb), key=len)
+    return len(short) >= 4 and short in longer
+
+
+def employer_from_link(url: str, board_host: str = "") -> str:
+    """The company an apply link belongs to, or "" when the link doesn't say.
+    A company page on another Getro job board gives that company, and an
+    Ashby, Greenhouse or Lever ad gives that board's company."""
+    url = url or ""
+    m = _GETRO_JOB_PAGE_RE.match(url)
+    if m and m.group(1).lower() != (board_host or "").lower():
+        return apply_company_fixes(clean_company(re.sub(r"-[0-9a-f-]{8,}$", "", m.group(2))))
+    ats = _ats_match(url)
+    if ats:
+        return _ats_company(ats[1])
+    return ""
+
+
+def _employer_from_site(url: str, board_host: str = "") -> str:
+    """A best guess from the apply link's website (nova.ai gives Nova).
+    Only used for job board entries that hold several companies' roles."""
+    host = urlparse(url or "").netloc.lower().split(":")[0]
+    board_hosts = {urlparse(u).netloc.lower() for _, _, u in GETRO_BOARDS} | {(board_host or "").lower()}
+    if not host or host in board_hosts or _NOT_AN_EMPLOYER_RE.search(host):
+        return ""
+    parts = [p for p in host.split(".") if p not in ("www", "jobs", "careers", "apply", "app", "boards", "join")]
+    if len(parts) >= 3 and parts[-2] in ("co", "com", "org", "net"):
+        parts = parts[:-1]
+    return clean_company(parts[-2]) if len(parts) >= 2 else ""
+
+
+def fix_getro_employers(jobs: list[dict], board_host: str) -> int:
+    """Rename roles that a job board filed under the wrong company. Returns
+    how many were renamed.
+
+    A role moves to its apply link's company when that link is a company page
+    on another job board, or when the board's entry holds roles from two or
+    more other companies (so the entry isn't one employer). Roles in such an
+    entry with no telling link get a best guess from the link's website, or
+    no company at all, which is better than the wrong one. The old company is
+    kept in "_board_company" so seen-ids made with it still count."""
+    by_entry: dict[str, list[dict]] = {}
+    for job in jobs:
+        by_entry.setdefault(job.get("company", ""), []).append(job)
+    renamed = 0
+    for entry, members in by_entry.items():
+        links = [(job, employer_from_link(job.get("apply_url", ""), board_host)) for job in members]
+        others = {_compact(co) for _, co in links if co and not same_company(co, entry)}
+        holds_many = len(others) >= 2
+        for job, co in links:
+            if co and same_company(co, entry):
+                continue
+            if co and (holds_many or _GETRO_JOB_PAGE_RE.match(job.get("apply_url", ""))):
+                new = co
+            elif holds_many and not co:
+                new = _employer_from_site(job.get("apply_url", ""), board_host)
+            else:
+                continue
+            job["_board_company"] = entry
+            job["company"] = new
+            if new:
+                job["org_name"] = new
+            else:
+                job.pop("org_name", None)
+            renamed += 1
+    return renamed
+
+
+def untangle_company(job: dict) -> None:
+    """Fix company names some site readers glue things onto:
+    - web3.career puts the location in the company ("Nova 📍 United States")
+    - Ethereum Job Board glues the title onto the company
+      ("Nova Senior Rust Engineer" for a Senior Rust Engineer role)."""
+    title = job.get("title", "") or ""
+    company = (job.get("company", "") or "").strip()
+    if "📍" in company:
+        company, _, place = company.partition("📍")
+        company = company.strip()
+        if place.strip() and not (job.get("location") or "").strip():
+            job["location"] = place.strip()
+    c_flat, t_flat = _compact(company), _compact(title)
+    if len(t_flat) >= 8 and len(c_flat) > len(t_flat) and c_flat.endswith(t_flat):
+        keep, n, words = len(c_flat) - len(t_flat), 0, company.split()
+        for i, word in enumerate(words):
+            n += len(_compact(word))
+            if n == keep:
+                company = " ".join(words[: i + 1])
+                break
+            if n > keep:
+                break
+    job["company"] = company
+
+
 GETRO_API = "https://api.getro.com/api/v2/collections/{cid}/search/jobs"
 GETRO_PAGE_SIZE = 20
 GETRO_MAX_PAGES = 150
@@ -1208,7 +1334,9 @@ def _getro(slug: str, display: str, base_url: str) -> list[dict]:
             continue
         seen_urls.add(norm)
         jobs.append(job)
-    print(f"  {display}: {len(jobs)} jobs read (board says {total or 'unknown'})", file=sys.stderr)
+    renamed = fix_getro_employers(jobs, urlparse(base_url).netloc)
+    print(f"  {display}: {len(jobs)} jobs read (board says {total or 'unknown'})"
+          + (f", {renamed} renamed to the employer in their apply link" if renamed else ""), file=sys.stderr)
     return jobs
 
 def scrape_safary()      -> list[dict]: return _getro("safary",     "Safary",      "https://jobs.safary.club/jobs")
@@ -2164,7 +2292,10 @@ CRYPTO_COMPANIES_ASHBY = [
     ("MetaDAO",             "metadao"),
     # Removed Dec 2026: ("Phoenix / Ellipsis", "phoenix") is a healthcare
     # employer (roles like "Bilingual Nurse Practitioner").
-    ("Rain.fi",             "rain"),
+    # This board is Rain (rain.xyz), not Rain.fi, a different company. Named
+    # Rain so copies merge under the right company (FORMER_NAMES keeps roles
+    # already sent under the old name as sent).
+    ("Rain",                "rain"),
     ("Subspace Network",    "subspace"),
     ("Succinct Labs",       "succinct"),
     # Removed Dec 2026: ("Foundation Devices", "foundation") is buildwithfoundation.com.
@@ -2672,14 +2803,114 @@ def scrape_direct_companies() -> list[dict]:
     return all_jobs
 
 
+_INTERN_RE = re.compile(r"\b(?:interns?|internships?|co-?op|students?|campus|apprentices?|apprenticeships?|"
+                        r"fellowships?|graduate (?:program|programme|scheme)|summer analyst)\b", re.IGNORECASE)
+
+
 def is_intern(title: str) -> bool:
-    """Filter out intern roles."""
-    t = title.lower()
-    return any(x in t for x in [
-        "intern", "internship", "co-op", "coop",
-        "student", "graduate program", "apprentice",
-        "fellowship", "phd fellowship",
-    ])
+    """Intern, campus and student roles (Jay, 16 Dec 2026: not real hires
+    for him). Whole words, so "International" and "Internal" roles stay."""
+    return bool(_INTERN_RE.search(title or ""))
+
+
+# General applications aren't real roles (Jay, 16 Dec 2026), such as
+# "Don't See A Perfect Fit?" and "Join our talent network".
+_GENERAL_APPLICATION_RE = re.compile(
+    r"\b(?:don.?t|do not|didn.?t|can.?t|cannot) (?:see|find)\b.{0,30}\b(?:fit|role|job|position|opening)s?\b|"
+    r"\b(?:general|open|spontaneous|speculative|unsolicited) applications?\b|"
+    r"\btalent (?:network|pool|community|collective)\b|\bfuture (?:opportunities|openings|roles)\b|"
+    r"^(?:join|connect with) (?:us|our|the)\b.{0,40}\b(?:team|talent|community)\s*[!.?]*$",
+    re.IGNORECASE)
+
+
+def is_general_application(title: str) -> bool:
+    return bool(_GENERAL_APPLICATION_RE.search((title or "").strip()))
+
+
+class Blocklist:
+    """Companies and title starts that never reach anyone (Jay, 22 Dec
+    2026). The rows come from the Sheet's Blocked tab, or the built-in list
+    on a day the Sheet can't be read."""
+
+    def __init__(self, rows):
+        self.companies: list[tuple[str, str, list[str]]] = []
+        self.titles: list[str] = []
+        for row in rows or ():
+            name = (row.get("Company") or "").strip()
+            start = (row.get("Title starts with") or "").strip().lower()
+            if name:
+                self.companies.append((exact_company_key(name), normalise_company(name), _name_words(name)))
+            if start:
+                self.titles.append(re.sub(r"\s+", " ", start))
+
+    def reason(self, company: str, title: str = "") -> str:
+        """"company" or "title" when blocked, else ""."""
+        if company and self.blocks_company(company):
+            return "company"
+        t = re.sub(r"\s+", " ", (title or "").strip().lower())
+        if t and any(t.startswith(p) for p in self.titles):
+            return "title"
+        return ""
+
+    def blocks_company(self, company: str) -> bool:
+        exact, loose, words = exact_company_key(company), normalise_company(company), _name_words(company)
+        for b_exact, b_loose, b_words in self.companies:
+            if (exact and exact == b_exact) or (loose and loose == b_loose) or (
+                    b_words and words[:len(b_words)] == b_words):
+                return True
+        return False
+
+
+def _name_words(name: str) -> list[str]:
+    return re.sub(r"[^a-z0-9]+", " ", (name or "").lower()).split()
+
+
+def _feed_sheet(env=None):
+    """Jay's Sheet for the feed, or None (no secrets, as in a test run, or
+    it can't be opened). Never raises."""
+    from sheet import open_sheet
+    import os
+    try:
+        return open_sheet(env if env is not None else os.environ)
+    except Exception as e:  # noqa: BLE001
+        print(f"  Sheet unreadable ({type(e).__name__})", file=sys.stderr)
+        return None
+
+
+def load_blocklist(book) -> tuple["Blocklist", str]:
+    """(the block list, where it came from) for the log. Never raises."""
+    from sheet import BLOCKED_SEED
+    if book is not None:
+        try:
+            return Blocklist(book.blocked()), "the Sheet's Blocked tab"
+        except Exception as e:  # noqa: BLE001  the built-in list keeps the run going
+            print(f"  Blocked tab unreadable ({type(e).__name__}), using the built-in list", file=sys.stderr)
+    return Blocklist(BLOCKED_SEED), "the built-in list"
+
+
+def load_watcher_sent(book) -> set[str]:
+    """Ids of roles the BD watcher already sent Jay, from its memory tab.
+    Read just before Jay's roles are picked, so a watcher run that finished
+    while the feed was reading job boards still counts. Never raises."""
+    if book is None:
+        return set()
+    try:
+        return {rec.get("Key", "") for rec in book.memory().records()
+                if rec.get("Kind") == WATCHER_SENT_KIND and rec.get("Key")}
+    except Exception as e:  # noqa: BLE001
+        print(f"  Watcher memory unreadable ({type(e).__name__})", file=sys.stderr)
+        return set()
+
+
+BLOCKLIST = None      # set by run() or the watcher. None means the built-in list.
+
+
+def blocklist() -> "Blocklist":
+    global BLOCKLIST
+    if BLOCKLIST is None:
+        from sheet import BLOCKED_SEED
+        BLOCKLIST = Blocklist(BLOCKED_SEED)
+    return BLOCKLIST
 
 
 # ---------------------------------------------------------------------------
@@ -3088,7 +3319,7 @@ def _deep_haystack(job: dict) -> str:
 # Hugo and jay_personal profiles see exactly the same jobs as before.
 # =============================================================================
 
-from company_names import normalise_company
+from company_names import exact_company_key, normalise_company
 
 JAY_FEED_VERSION = 2
 
@@ -3111,6 +3342,12 @@ JAY_CRYPTO_BOARD_SOURCES = {
     "BD watcher",
 }
 WATCHER_SOURCE = "BD watcher"
+# Boards renamed after roles were already sent under the old name. Ids made
+# with the old name still count as seen, so those roles aren't sent again.
+FORMER_NAMES = {"Rain": ("Rain.fi",)}
+# The kind of row in the Sheet's "Watcher memory" tab that records a role the
+# watcher sent Jay, keyed by this feed's id for it (Jay, 22 Dec 2026).
+WATCHER_SENT_KIND = "sent"
 
 JAY_SOLANA_RE = re.compile(
     r"\bsolana\b|\bfiredancer\b|\bsealevel\b|\bpinocchio\b|\bspl[\s-]tokens?\b"
@@ -3656,6 +3893,10 @@ def jay_evaluate(job: dict, original: dict | None = None):
     if info.get("closed"):
         job["_unreadable_for_good"] = True
         return False, "closed on the company's own careers board"
+    blocked = blocklist().reason(job.get("company", ""), job.get("title", ""))
+    if blocked:
+        job["_unreadable_for_good"] = True        # never worth reading again
+        return False, f"on the Blocked tab ({blocked})"
     hits = title_hits | jay_keyword_hits(desc)
     job["_jay_hits"] = sorted(hits)
     unread = need_text and not desc
@@ -3765,7 +4006,7 @@ def dedupe_jay_jobs(jobs: list[dict]) -> list[dict]:
         else:
             groups[("", tkey + "|" + normalise_url(job.get("url", "")))] = [job]
     out: list[dict] = []
-    for members in groups.values():
+    for members in merge_same_ad(list(groups.values())):
         members.sort(key=_copy_rank)
         keep = dict(members[0])
         others = members[1:]
@@ -3783,9 +4024,49 @@ def dedupe_jay_jobs(jobs: list[dict]) -> list[dict]:
     return out
 
 
+def ad_link_keys(job: dict) -> set[str]:
+    """The original ads a copy points to: links to one job on a company's
+    job board (Ashby, Greenhouse, Lever and so on) or a company's page on a
+    Getro job board. Never a careers home page, which many roles share."""
+    keys = set()
+    for u in (job.get("apply_url", ""), job.get("url", "")):
+        if not u:
+            continue
+        m = _GETRO_JOB_PAGE_RE.match(u)
+        if m:
+            keys.add(f"getro:{m.group(2).lower()}:{u.rstrip('/').rsplit('/', 1)[-1]}")
+        elif _ats_match(u) and re.search(r"[0-9a-f]{6,}|\d{4,}", urlparse(u).path, re.I):
+            keys.add(normalise_url(u))
+    return keys
+
+
+def merge_same_ad(groups: list[list[dict]]) -> list[list[dict]]:
+    """Join groups whose copies point to the same original ad (Jay, 22 Dec
+    2026: one role came through three times from three job boards)."""
+    parent = list(range(len(groups)))
+
+    def find(i):
+        while parent[i] != i:
+            parent[i] = parent[parent[i]]
+            i = parent[i]
+        return i
+    owner: dict[str, int] = {}
+    for i, members in enumerate(groups):
+        for key in {k for m in members for k in ad_link_keys(m)}:
+            if key in owner:
+                parent[find(i)] = find(owner[key])
+            else:
+                owner[key] = i
+    merged: dict[int, list[dict]] = {}
+    for i, members in enumerate(groups):
+        merged.setdefault(find(i), []).extend(members)
+    return list(merged.values())
+
+
 def _jay_ids(job: dict) -> set[str]:
     """Seen-ids for a job: the scrape-time id plus one using the filled-in company."""
     ids = {job["_jid"]} if job.get("_jid") else set()
+    ids.update(job.get("_alt_jids") or ())
     if job.get("company"):
         ids.add(make_seen_id(job.get("title", ""), job["company"], normalise_url(job.get("url", ""))))
     return ids
@@ -3845,10 +4126,6 @@ def jay_read_order(all_jobs: list[dict]) -> list[dict]:
     return sorted(all_jobs, key=rank)
 
 
-def _flat(s: str) -> str:
-    return re.sub(r"[^a-z0-9]", "", (s or "").lower())
-
-
 def tidy_jay_job(job: dict) -> None:
     """Fix display problems some site readers leave in Jay's copy of a job:
     - web3.career puts the location in the company ("Helius 📍 United States")
@@ -3876,30 +4153,17 @@ def tidy_jay_job(job: dict) -> None:
                 return word
             return full.capitalize() if word[0].isupper() else full
         job["title"] = title = re.sub(r"[A-Za-z]+", _repair, title)
-    company = (job.get("company", "") or "").strip()
-    if "📍" in company:
-        company, _, place = company.partition("📍")
-        company = company.strip()
-        if place.strip() and not (job.get("location") or "").strip():
-            job["location"] = place.strip()
-    c_flat, t_flat = _flat(company), _flat(title)
-    if len(t_flat) >= 8 and len(c_flat) > len(t_flat) and c_flat.endswith(t_flat):
-        keep, n, words = len(c_flat) - len(t_flat), 0, company.split()
-        for i, word in enumerate(words):
-            n += len(_flat(word))
-            if n == keep:
-                company = " ".join(words[: i + 1])
-                break
-            if n > keep:
-                break
-    job["company"] = company
+    untangle_company(job)
 
 
 def jay_select(all_jobs: list[dict], seen: dict, checked: dict, history: dict,
-               today_iso: str, ignore_state: bool = False, report: list | None = None) -> list[dict]:
+               today_iso: str, ignore_state: bool = False, report: list | None = None,
+               watcher_sent: set | None = None) -> list[dict]:
     """Pick Jay's new roles for this run.
 
     seen     : Jay's seen_jobs.json (role ids already sent)
+    watcher_sent : role ids the BD watcher already sent Jay. Not sent again,
+               and not added to seen_jobs.json (it is public)
     checked  : ids of ads already read and rejected, with the date read
     history  : role id -> {"first_seen", "ats"} used to spot reposts
     ignore_state=True looks at every job as if new (used by the dry run)."""
@@ -3909,6 +4173,7 @@ def jay_select(all_jobs: list[dict], seen: dict, checked: dict, history: dict,
         copy = dict(job)
         tidy_jay_job(copy)
         if not ignore_state:
+            jid = next((k for k in [jid, *(job.get("_alt_jids") or ())] if k in seen), jid)
             if jid in seen:
                 ats = ats_job_id(job.get("url", ""))
                 rec = history.get(jid)
@@ -3941,6 +4206,9 @@ def jay_select(all_jobs: list[dict], seen: dict, checked: dict, history: dict,
             for i in ids:
                 seen.setdefault(i, today_iso)
             continue
+        if not ignore_state and not role.get("_repost") and watcher_sent and any(i in watcher_sent for i in ids):
+            JAY_FETCH_STATS["watcher_sent"] = JAY_FETCH_STATS.get("watcher_sent", 0) + 1
+            continue
         ats = ats_job_id(role.get("url", ""))
         if ats:
             history[role["_jid"]] = {"first_seen": history.get(role["_jid"], {}).get("first_seen", today_iso),
@@ -3964,6 +4232,8 @@ def jay_fetch_summary() -> list[str]:
     s = JAY_FETCH_STATS
     lines = [f"  Jay full-ad reads: {s['read']} read, {s['failed']} unreadable, "
              f"{s['over_budget']} left for next run (budget {JAY_MAX_DESCRIPTION_FETCHES})"]
+    if s.get("watcher_sent"):
+        lines.append(f"  {s['watcher_sent']} role(s) skipped because the BD watcher already sent them")
     for src, c in sorted(s["by_source"].items()):
         lines.append(f"    {src}: {c['read']} read, {c['failed']} unreadable")
     total = s["read"] + s["failed"]
@@ -4158,7 +4428,7 @@ def run(reset: bool = False, dry_run: bool = False, base_dir: Path | None = None
         global JAY_MAX_DESCRIPTION_FETCHES
         JAY_MAX_DESCRIPTION_FETCHES = 3000
 
-    JAY_FETCH_STATS.update({"fetches": 0, "read": 0, "failed": 0, "over_budget": 0,
+    JAY_FETCH_STATS.update({"fetches": 0, "read": 0, "failed": 0, "over_budget": 0, "watcher_sent": 0,
                             "blocked_hosts": set(), "by_source": {}})
     JAY_UNREADABLE_SAMPLES.clear()
     feed_state = _load_json(base / FEED_STATE_FILE, {})
@@ -4188,6 +4458,10 @@ def run(reset: bool = False, dry_run: bool = False, base_dir: Path | None = None
     # showing up 5x from 5 boards in one run).
     this_run_urls: set[str] = set()
     all_jobs: list[dict] = []
+    global BLOCKLIST
+    book = _feed_sheet({} if dry_run else None)
+    BLOCKLIST, blocks_from = load_blocklist(book)
+    skipped = {"blocked": 0, "general applications": 0}
 
     print(f"\n{'='*55}", file=sys.stderr)
     print(f"  Web3 Scraper — {datetime.now().strftime('%Y-%m-%d %H:%M')}"
@@ -4224,8 +4498,24 @@ def run(reset: bool = False, dry_run: bool = False, base_dir: Path | None = None
                 continue
             this_run_urls.add(norm)
 
+            # Fix glued company names for every profile. Ids made with the
+            # old name (or the job board's wrong company) still count as seen.
+            raw_company = job.get("company", "") or ""
+            untangle_company(job)
+            old_names = ({raw_company, job.get("_board_company", ""), *FORMER_NAMES.get(job.get("company", ""), ())}
+                         - {job.get("company", ""), ""})
+
+            # Jay's Blocked tab and general applications, for every profile.
+            if BLOCKLIST.reason(job.get("company", ""), job.get("title", "")):
+                skipped["blocked"] += 1
+                continue
+            if is_general_application(job.get("title", "")):
+                skipped["general applications"] += 1
+                continue
+
             # Attach a stable id so profile loops below can dedup cheaply
             job["_jid"] = make_seen_id(job["title"], job.get("company", ""), norm)
+            job["_alt_jids"] = sorted({make_seen_id(job["title"], c, norm) for c in old_names} - {job["_jid"]})
             all_jobs.append(job)
             accepted += 1
 
@@ -4233,6 +4523,8 @@ def run(reset: bool = False, dry_run: bool = False, base_dir: Path | None = None
         time.sleep(REQUEST_DELAY)
 
     print(f"\n  Total scraped pool: {len(all_jobs)} jobs", file=sys.stderr)
+    print(f"  Skipped: {skipped['blocked']} on the block list (from {blocks_from}), "
+          f"{skipped['general applications']} general applications", file=sys.stderr)
 
     # ---------------------------------------------------------------------
     # Per-profile fan-out
@@ -4296,14 +4588,16 @@ def run(reset: bool = False, dry_run: bool = False, base_dir: Path | None = None
 
         # 1. Candidates: matching and not seen before
         if p["name"] == "jay":
-            candidates = jay_select(all_jobs, seen, jay_checked, jay_history, today_iso)
+            candidates = jay_select(all_jobs, seen, jay_checked, jay_history, today_iso,
+                                    watcher_sent=load_watcher_sent(book))
             for line in jay_fetch_summary():
                 print(line, file=sys.stderr)
         else:
             # Same order as before: first matching copy of each id wins.
             candidates, taken = [], set()
             for job in all_jobs:
-                if not matches(job) or job["_jid"] in seen or job["_jid"] in taken:
+                if job["_jid"] in seen or job["_jid"] in taken \
+                        or any(a in seen for a in job.get("_alt_jids") or ()) or not matches(job):
                     continue
                 taken.add(job["_jid"])
                 candidates.append(job)

@@ -348,9 +348,11 @@ def test_a_row_is_written_in_one_request():
     ws.calls.clear()
     s.update_target("Nova", {"Careers URL": "https://jobs.ashbyhq.com/nova", "Platform": "Ashby",
                              "How read": "API", "Confidence": "high", "Status": "watching"})
-    assert [c for c in ws.calls if c[0] == "batch_update"] == [("batch_update", 5)]
+    # 5 cells plus the Suggested page the finder remembers, in one request.
+    assert [c for c in ws.calls if c[0] == "batch_update"] == [("batch_update", 6)]
     row = next(r for r in s.targets().records() if r["Company"] == "Nova")
     assert (row["Platform"], row["Status"]) == ("Ashby", "watching")
+    assert row[sh.SUGGESTED_COL] == "https://jobs.ashbyhq.com/nova"
     ws.calls.clear()
     s.update_target("Nova", {"Platform": "Ashby"})               # nothing changed, nothing written
     assert not [c for c in ws.calls if c[0] == "batch_update"]

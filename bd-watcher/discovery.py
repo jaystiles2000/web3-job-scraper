@@ -44,6 +44,7 @@ sys.path.insert(0, str(HERE.parent))
 
 import web3_job_scraper as w  # noqa: E402
 from company_names import exact_company_key, normalise_company  # noqa: E402
+from sheet import REJECTED_COL, SUGGESTED_COL  # noqa: E402
 
 TIMEOUT = 20
 HOST_DELAY = 0.4
@@ -192,6 +193,72 @@ def _json(url: str):
 # ---------------------------------------------------------------------------
 # Names and web addresses
 # ---------------------------------------------------------------------------
+
+# ---------------------------------------------------------------------------
+# Pages that were wrong for a company (Jay, 16 and 22 Dec 2026)
+# ---------------------------------------------------------------------------
+JAY_CHECKED_NO_PAGE = "Jay checked, no careers page"
+
+
+def norm_page(url: str) -> str:
+    """A careers page address in one spelling: no https, www or trailing slash."""
+    u = (url or "").strip()
+    if not u:
+        return ""
+    p = urlparse(u if "://" in u else "https://" + u)
+    host = p.netloc.lower().removeprefix("www.")
+    return host + p.path.rstrip("/").lower() + (f"?{p.query}" if p.query else "")
+
+
+def _page_list(cell: str) -> list[str]:
+    return [u for u in re.split(r"[\s,]+", cell or "") if u.strip()]
+
+
+def rejected_pages(row: dict) -> set[str]:
+    return {norm_page(u) for u in _page_list(row.get(REJECTED_COL, ""))}
+
+
+def with_rejected(row: dict, url: str) -> str:
+    """The row's Rejected pages cell with url added."""
+    have = _page_list(row.get(REJECTED_COL, ""))
+    if norm_page(url) and norm_page(url) not in {norm_page(u) for u in have}:
+        have.append(url.strip())
+    return " ".join(have)
+
+
+def is_rejected(url: str, rejected: set[str]) -> bool:
+    return bool(url) and norm_page(url) in rejected
+
+
+def remember_rejections(tab, rows: list[dict], today: str) -> Counter:
+    """Before the finder looks at anything: pages Jay deleted or replaced
+    since the last run go into Rejected pages. A "needs Jay" row whose
+    guess he deleted becomes "no careers page". Rows changed here are
+    updated in place, so the rest of the run sees them."""
+    counts: Counter = Counter()
+    for row in rows:
+        url = (row.get("Careers URL") or "").strip()
+        suggested = (row.get(SUGGESTED_COL) or "").strip()
+        status = (row.get("Status") or "").strip().lower()
+        evidence = row.get("Evidence") or ""
+        confirmed = (row.get("Confidence") or "").strip().lower() == CONFIRMED
+        changes: dict = {}
+        if suggested and norm_page(url) != norm_page(suggested):
+            changes = {REJECTED_COL: with_rejected(row, suggested), SUGGESTED_COL: ""}
+            counts["pages you deleted or replaced, never suggested again"] += 1
+        elif not suggested and url and not confirmed and status not in ("", NO_PAGE, NO_SITE):
+            changes = {SUGGESTED_COL: url}       # rows from before pages were remembered
+        if not url and status == NEEDS_JAY.lower() and "discovery failed" not in evidence:
+            changes.update({"Status": NO_PAGE, "Platform": "", "How read": "", "Confidence": "",
+                            "Evidence": f"{JAY_CHECKED_NO_PAGE} ({today}). Job boards are still checked, "
+                                        f"and the website again monthly",
+                            "Last checked": today})
+            counts["rows you cleared, now no careers page"] += 1
+        if changes:
+            tab.update_cells(row["_row"], changes)
+            row.update(changes)
+    return counts
+
 
 def domain(url: str) -> str:
     host = urlparse(url if "//" in url else f"https://{url}").netloc.lower().split(":")[0]
@@ -652,6 +719,7 @@ _REASONS = (
     ("but the company's website is", "the job board's own website is a different site"),
     ("ads name the company", "few of the job board's ads name the company"),
     ("doesn't mention solana", "website guessed from the name, and it doesn't mention Solana"),
+    ("found at the monthly recheck", "found at the monthly recheck, after you checked there was none"),
 )
 OTHER_REASON = "other"
 
@@ -718,6 +786,10 @@ def _from_board(row: dict, c: BoardCompany, confidence: str, today: str, jobs=No
             "Status": WATCHING, "Last checked": today}
 
 
+NEWLY_WATCHED = "newly watched this run"
+WATCHED_IN_ALL = "watched in all"
+# Counts that aren't news on their own, so they never send a summary.
+NOT_NEWS = ("left for next run", "job boards unreadable", WATCHED_IN_ALL)
 LISTED_TWICE = "listed twice"
 TWICE_NOTE = "Listed twice on this tab. The finder uses the first row, so please delete this one"
 
@@ -789,7 +861,8 @@ def check_job_boards(sheet, today: str, index_fn=None) -> tuple[dict, dict, dict
                     group = ON_A_BOARD if confidence == "high" else ON_A_BOARD_CHECK
                 elif site_from_board:
                     # Not listing roles: look for the careers page on that website.
-                    f = discover(company, site_from_board, website_how=SITE_BY_NAME)
+                    f = discover(company, site_from_board, website_how=SITE_BY_NAME,
+                                 rejected=rejected_pages(row))
                     changes = f.as_row(today)
                     changes["Evidence"] = _with_note(changes["Evidence"], BOARDS_SEEN.capitalize())
                     group = SITE_FROM_BOARD
@@ -798,6 +871,8 @@ def check_job_boards(sheet, today: str, index_fn=None) -> tuple[dict, dict, dict
         except Exception as e:  # noqa: BLE001  one bad listing never stops the run
             print(f"  board lookup error ({type(e).__name__})", file=sys.stderr)
             changes, group = {}, ""
+        if changes.get("Careers URL") and is_rejected(changes["Careers URL"], rejected_pages(row)):
+            changes, group = {}, ""          # rejected before, never suggested again
         if changes:
             if changes.get("Status") == NEEDS_JAY:
                 changes["Evidence"] = label_needs_jay(changes.get("Evidence", ""))
@@ -845,7 +920,8 @@ def _watched_row(row: dict, company: str, website: str, index: list[BoardCompany
 # One company
 # ---------------------------------------------------------------------------
 
-def discover(company: str, known_website: str = "", website_how: str = "Sheet") -> Finding:
+def discover(company: str, known_website: str = "", website_how: str = "Sheet",
+             rejected: set[str] | frozenset = frozenset()) -> Finding:
     f = Finding()
     # 1. Website
     if known_website:
@@ -887,8 +963,13 @@ def discover(company: str, known_website: str = "", website_how: str = "Sheet") 
                             and _same_site(page.url, f.website) and _CAREER_TEXT_RE.search(page.text):
                         links = [page.url]
                         break
+            skipped = [link for link in links if is_rejected(link, rejected)]
+            links = [link for link in links if not is_rejected(link, rejected)]
             for link in links[:3]:
                 url, platform, board, page = inspect_careers_page(link)
+                if is_rejected(url, rejected):
+                    skipped.append(url)
+                    continue
                 if page is not None and page.blocked:
                     f.careers_url, f.status = url, BLOCKED
                     f.evidence.append(f"careers page has a {page.blocked}")
@@ -905,6 +986,8 @@ def discover(company: str, known_website: str = "", website_how: str = "Sheet") 
                     f.status = BLOCKED
                     f.evidence.append("Wellfound blocks bots")
                 break
+            if skipped:
+                f.evidence.append(f"skipped {len(set(skipped))} page(s) rejected before")
     if f.careers_url and f.status != BLOCKED:
         f.status = WATCHING if f.confidence in WATCHED_CONFIDENCE else NEEDS_JAY
         return f
@@ -912,6 +995,8 @@ def discover(company: str, known_website: str = "", website_how: str = "Sheet") 
     # Fallback: boards on the big platforms named like the company
     best = None
     for platform, slug in probe_boards(company):
+        if is_rejected(board_url(platform, slug), rejected):
+            continue
         confidence, evidence = verify_board(company, f.website, platform, slug)
         rank = {"high": 0, "medium": 1, "uncertain": 2}[confidence]
         if best is None or rank < best[0]:
@@ -992,6 +1077,7 @@ def run(sheet, today: str | None = None, per_run: int = PER_RUN) -> tuple[dict, 
     for this run's changes."""
     today = today or datetime.now(timezone.utc).strftime("%Y-%m-%d")
     rows, twice = first_of_each(sheet.targets().records())
+    remembered = remember_rejections(sheet.targets(), rows, today)
     again = mixed_up(rows)
     todo = [r for r in rows if due(r, today) or r["_row"] in again][:per_run]
     counts: dict[str, int] = {}
@@ -1006,7 +1092,16 @@ def run(sheet, today: str | None = None, per_run: int = PER_RUN) -> tuple[dict, 
                 changes = {**confirmed_row(row), "Confidence": "confirmed by Jay",
                            "Evidence": "careers page added by Jay", "Last checked": today}
             else:
-                changes = discover(company, row.get("Website", "").strip()).as_row(today)
+                changes = discover(company, row.get("Website", "").strip(),
+                                   rejected=rejected_pages(row)).as_row(today)
+                if JAY_CHECKED_NO_PAGE in (row.get("Evidence") or ""):
+                    if changes.get("Status") == WATCHING:
+                        # Jay checked there was none, so a page found later is his call.
+                        changes["Status"] = NEEDS_JAY
+                        changes["Evidence"] = ("Found at the monthly recheck, after you checked there was no "
+                                               "careers page. " + changes.get("Evidence", ""))[:400]
+                    elif changes.get("Status") in (NO_PAGE, NO_SITE):
+                        changes["Evidence"] = (f"{JAY_CHECKED_NO_PAGE}. " + changes.get("Evidence", ""))[:400]
         except Exception as e:  # one bad site never stops the run
             changes = {"Status": NEEDS_JAY, "Evidence": f"discovery failed ({type(e).__name__})",
                        "Last checked": today}
@@ -1035,6 +1130,7 @@ def run(sheet, today: str | None = None, per_run: int = PER_RUN) -> tuple[dict, 
     for company, reason in needs.items():
         named.setdefault(f"{NEEDS_JAY}: {reason}", []).append(company)
     counts.update(board_counts)
+    counts.update(remembered)
     # A company listed twice: the copy is labelled for Jay once, by row number,
     # because writing by name would reach the first row.
     tab = sheet.targets()
@@ -1045,7 +1141,13 @@ def run(sheet, today: str | None = None, per_run: int = PER_RUN) -> tuple[dict, 
     counts[f"rows {LISTED_TWICE}"] = len(named.get(LISTED_TWICE, []))
     counts["rows looked at again after a name mix-up"] = len([r for r in todo if r["_row"] in again])
     counts = {s: n for s, n in counts.items() if n}
+    # Jay, 22 Dec 2026: "2 watching" read like the watcher only watched 2.
+    # It is the rows this run newly set to watching, so say so, with the total.
+    if WATCHING in counts:
+        counts = {NEWLY_WATCHED: counts.pop(WATCHING), **counts}
     counts["left for next run"] = left
+    counts[WATCHED_IN_ALL] = sum(1 for r in first_of_each(sheet.targets().records())[0]
+                                 if (r.get("Status") or "").strip().lower() == WATCHING)
     return counts, named
 
 
@@ -1105,7 +1207,7 @@ def main() -> int:
         return 0
     # Boards that couldn't be read are worth knowing about, but not worth a
     # message on their own: those rows are simply tried again next run.
-    if any(n for s, n in counts.items() if s not in ("left for next run", "job boards unreadable")):
+    if any(n for s, n in counts.items() if s not in NOT_NEWS):
         from send_telegram import send_chunked
         token, chat = os.environ.get("TELEGRAM_TOKEN", ""), os.environ.get("TELEGRAM_CHAT_ID", "")
         try:

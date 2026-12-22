@@ -17,6 +17,11 @@ from fake_sheet import FakeSpreadsheet  # noqa: E402
 GH_SEARCH = "https://api.github.com/search/users"
 
 
+def _news(counts: dict) -> dict:
+    """The run's counts without the total watched, which every run reports."""
+    return {k: v for k, v in counts.items() if k != d.WATCHED_IN_ALL}
+
+
 @pytest.fixture
 def net(web, monkeypatch):
     monkeypatch.setattr(d, "HOST_DELAY", 0)
@@ -195,9 +200,9 @@ def test_jays_hand_checks_are_picked_up_and_never_overwritten(net):
     assert (rows["Wren"]["Status"], rows["Wren"]["Confidence"]) == (d.WATCHING, "confirmed by Jay")
     assert (rows["Moss"]["Status"], rows["Moss"]["Careers URL"]) == (d.WATCHING, "https://jobs.lever.co/moss")
     assert (rows["Fern"]["Status"], rows["Fern"]["Careers URL"]) == (d.WATCHING, "https://jobs.lever.co/fern")
-    assert counts[d.WATCHING] == 3
+    assert counts[d.NEWLY_WATCHED] == 3
     # A month later, the rechecks leave Jay's pages alone.
-    assert d.run(s, "2027-02-01")[0] == {"left for next run": 0}
+    assert _news(d.run(s, "2027-02-01")[0]) == {"left for next run": 0}
 
 
 def test_summary_names_companies_with_no_careers_page():
@@ -225,12 +230,14 @@ def test_run_updates_sheet_and_respects_jay(net):
     assert rows["Kite & Co"]["Confidence"] == "confirmed by Jay"
     assert rows["Nobody Here"]["Status"] == d.NO_SITE
     assert rows["Paused"]["Status"] == "off"
-    assert counts == {d.WATCHING: 2, d.NO_SITE: 1, "left for next run": 0}
+    # Jay, 22 Dec 2026: newly watched rows, plus how many are watched in all.
+    assert counts == {d.NEWLY_WATCHED: 2, d.NO_SITE: 1, "left for next run": 0, d.WATCHED_IN_ALL: 2}
+    assert d.summary(counts, {}, "").splitlines()[1] == "2 newly watched this run, 1 website not found, 2 watched in all"
     text = d.summary(counts, named, "SHEETID")
     assert "Nobody Here" in text and "docs.google.com/spreadsheets/d/SHEETID" in text
     assert "—" not in text and ";" not in text
     # Nothing is due on the next run the same day.
-    assert d.run(s, "2026-12-15")[0] == {"left for next run": 0}
+    assert _news(d.run(s, "2026-12-15")[0]) == {"left for next run": 0}
 
 
 def test_run_caps_companies_per_run(net):
@@ -451,13 +458,13 @@ def test_rows_the_finder_couldnt_settle_are_looked_up_on_the_boards(net, monkeyp
     assert (rows["Wren"]["Status"], rows["Wren"]["Careers URL"]) == ("no careers page", "")
     assert named[d.ON_A_BOARD] == ["Nova Labs", "Moss", "Kite"] and named[d.ON_A_BOARD_CHECK] == ["Pine"]
     assert named[f"{d.NEEDS_JAY}: the finder hit an error"] == ["Quill"]
-    assert counts == {"found on a job board": 3, "found on a job board by name only": 1,
-                      "earlier needs Jay rows sorted by reason": 1, "left for next run": 0}
+    assert _news(counts) == {"found on a job board": 3, "found on a job board by name only": 1,
+                             "earlier needs Jay rows sorted by reason": 1, "left for next run": 0}
     text = d.summary(counts, named, "")
     assert "Found on a job board by name alone" in text and "<i>The finder hit an error:</i> Quill" in text
     assert "—" not in text and ";" not in text
     # Every row has been looked up, so the next run doesn't read the boards again.
-    assert d.run(s, "2026-12-16")[0] == {"left for next run": 0} and len(calls) == 1
+    assert _news(d.run(s, "2026-12-16")[0]) == {"left for next run": 0} and len(calls) == 1
 
 
 def test_unreadable_boards_leave_rows_to_try_again(net, monkeypatch):
@@ -471,7 +478,7 @@ def test_unreadable_boards_leave_rows_to_try_again(net, monkeypatch):
     counts, named = d.run(s, "2026-12-16")
     assert len(calls) == 2
     # Tried again, but nothing changed, so Jay isn't sent the same list again.
-    assert counts == {"job boards unreadable": 1, "left for next run": 0}
+    assert _news(counts) == {"job boards unreadable": 1, "left for next run": 0}
     assert not any(k.startswith(d.NEEDS_JAY) for k in named)
 
 
@@ -511,7 +518,7 @@ def test_rows_mixed_up_by_similar_names_are_looked_at_again_once(net, monkeypatc
     rows = {r["Company"]: r["Careers URL"] for r in s.targets().records()}
     assert rows == found and counts["rows looked at again after a name mix-up"] == 1
     counts, _ = d.run(s, "2026-12-16")
-    assert counts == {"left for next run": 0}
+    assert _news(counts) == {"left for next run": 0}
 
 
 def test_unreadable_boards_alone_send_no_message(monkeypatch):
