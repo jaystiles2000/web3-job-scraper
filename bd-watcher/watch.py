@@ -329,6 +329,7 @@ def run(sheet, config: dict, today: str, weekend: bool, dry: bool, tagger=None) 
     new_by_company: dict[str, list[dict]] = {}
     blocked: list[str] = []
     gone_confirmed: list[str] = []
+    dropped: list[tuple[str, str]] = []
     for row in rows:
         company = row["Company"].strip()
         res = r.read_row(row)
@@ -353,6 +354,7 @@ def run(sheet, config: dict, today: str, weekend: bool, dry: bool, tagger=None) 
         elif res.status == r.NOT_JOBS:
             if (row.get("Confidence") or "").strip().lower() != d.CONFIRMED:
                 counts["careers pages dropped (not a list of jobs)"] += 1
+                dropped.append((company, res.note))
                 if not dry:
                     drop_page(sheet, row, company, res.note, today)
         elif res.status == r.NEEDS_CLAUDE:
@@ -366,6 +368,7 @@ def run(sheet, config: dict, today: str, weekend: bool, dry: bool, tagger=None) 
                 if (len(other) >= OTHERS_MIN and len(other) > len(own)
                         and (row.get("Confidence") or "").strip().lower() != d.CONFIRMED):
                     counts["careers pages dropped (other companies' roles)"] += 1
+                    dropped.append((company, "it lists other companies' roles, so it's a job board"))
                     if not dry:
                         drop_page(sheet, row, company, "it lists other companies' roles (a job board)", today)
                     continue
@@ -466,6 +469,15 @@ def run(sheet, config: dict, today: str, weekend: bool, dry: bool, tagger=None) 
         messages.append("<b>BD watcher: a careers page you confirmed has gone</b>\n"
                         "Please check the Careers URL in the Sheet for: "
                         + ", ".join(html.escape(n) for n in sorted(gone_confirmed)))
+    if dropped:
+        # Each page is dropped once (it goes into Rejected pages), so Jay
+        # hears about each one once.
+        messages.append("<b>BD watcher: careers pages dropped</b>\n"
+                        "These pages weren't the company's own list of jobs. Each one is cleared and added to "
+                        "Rejected pages, so it isn't suggested again, and the finder looks for the right page "
+                        "on its next run.\n"
+                        + "\n".join(f"{html.escape(c, quote=False)}: {html.escape(why, quote=False)}"
+                                    for c, why in sorted(dropped)))
 
     if not dry:
         sheet.memory().replace_all(memory.records(today))

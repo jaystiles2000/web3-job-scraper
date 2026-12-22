@@ -117,7 +117,10 @@ def test_a_page_of_other_companies_roles_is_dropped_and_never_suggested_again(mo
                   ("Rust Lead", "Wren"))
     _reader(monkeypatch, {"Wren": lambda: r.Result(r.READ, roles)})
     counts, msgs = watch.run(s, CONFIG, TODAY, weekend=False, dry=False)
-    assert msgs == [] and counts["careers pages dropped (other companies' roles)"] == 1
+    assert counts["careers pages dropped (other companies' roles)"] == 1
+    # No alert for the other companies' roles, just one note naming the page's company.
+    assert len(msgs) == 1 and "careers pages dropped" in msgs[0] and "Wren: it lists other companies" in msgs[0]
+    assert "Rust Developer" not in msgs[0]
     row = s.targets().records()[0]
     assert (row["Careers URL"], row["Status"]) == ("", "")
     assert row[sh.REJECTED_COL] == "https://wren.xyz/careers"
@@ -182,10 +185,17 @@ def test_posts_and_menu_links_are_not_jobs():
 def test_a_dropped_blog_feed_is_reported_once_per_page(monkeypatch):
     s = _sheet([_row("Wren", "https://wren.xyz/careers", how="RSS", platform="Custom")])
     _reader(monkeypatch, {"Wren": lambda: r.Result(r.NOT_JOBS, note="the careers page's feed is a blog")})
-    counts, _ = watch.run(s, CONFIG, TODAY, weekend=False, dry=False)
+    counts, msgs = watch.run(s, CONFIG, TODAY, weekend=False, dry=False)
     assert counts["careers pages dropped (not a list of jobs)"] == 1
+    assert msgs == ["<b>BD watcher: careers pages dropped</b>\n"
+                    "These pages weren't the company's own list of jobs. Each one is cleared and added to "
+                    "Rejected pages, so it isn't suggested again, and the finder looks for the right page "
+                    "on its next run.\nWren: the careers page's feed is a blog"]
     row = s.targets().records()[0]
     assert row["Careers URL"] == "" and row[sh.REJECTED_COL] == "https://wren.xyz/careers"
+    # The next run reads nothing there (the row has no page now), so nothing is said again.
+    _, msgs = watch.run(s, CONFIG, "2026-12-23", weekend=False, dry=False)
+    assert msgs == []
     # A test run changes nothing.
     s2 = _sheet([_row("Wren", "https://wren.xyz/careers", how="RSS", platform="Custom")])
     watch.run(s2, CONFIG, TODAY, weekend=False, dry=True)
@@ -370,3 +380,14 @@ def test_a_companys_own_board_listing_is_never_dropped_for_its_board_name(web, m
     assert res.status == r.READ and len(res.jobs) == 5
     own, other = watch.split_by_employer("Glimmer", f"{origin}/jobs?organization.id=7", res.jobs)
     assert len(own) == 4 and [j["employer"] for j in other] == ["Nova"]
+
+
+def test_a_job_boards_repeat_counter_is_not_part_of_the_company(monkeypatch):
+    from types import SimpleNamespace
+    links = ["https://cryptojobslist.com/jobs/senior-rust-engineer-remote-at-nova-labs-1",
+             "https://cryptojobslist.com/jobs/rust-developer-at-kite"]
+    monkeypatch.setattr(w.feedparser, "parse", lambda url: SimpleNamespace(
+        entries=[SimpleNamespace(title=t, link=u) for t, u in zip(["Senior Rust Engineer", "Rust Developer"], links)]))
+    got = w.scrape_cryptojobslist()
+    assert [j["company"] for j in got] == ["Nova Labs", "Kite"]
+    assert got[0]["_old_company"] == "Nova Labs 1" and "_old_company" not in got[1]

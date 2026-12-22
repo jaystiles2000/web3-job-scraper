@@ -1885,13 +1885,19 @@ def scrape_cryptojobslist() -> list[dict]:
         if norm in seen_urls: continue
         seen_urls.add(norm)
         # Extract company from URL: /jobs/title-at-COMPANY
-        company = ""
+        company, old_company = "", ""
         m = re.search(r"-at-([^/]+)$", url)
         if m:
             company = m.group(1).replace("-", " ").title()
+            # The board adds a counter to repeated links ("...-at-nova-1").
+            # It isn't part of the name. Ids made with it still count as seen.
+            trimmed = re.sub(r"-\d+$", "", m.group(1))
+            if trimmed and trimmed != m.group(1):
+                company, old_company = trimmed.replace("-", " ").title(), company
         if is_real_job(title, url):
             jobs.append({"title": title, "company": company, "url": url,
-                         "source": "CryptoJobsList", "location": loc_from_url(url)})
+                         "source": "CryptoJobsList", "location": loc_from_url(url),
+                         **({"_old_company": old_company} if old_company else {})})
     return jobs
 
 
@@ -4502,7 +4508,8 @@ def run(reset: bool = False, dry_run: bool = False, base_dir: Path | None = None
             # old name (or the job board's wrong company) still count as seen.
             raw_company = job.get("company", "") or ""
             untangle_company(job)
-            old_names = ({raw_company, job.get("_board_company", ""), *FORMER_NAMES.get(job.get("company", ""), ())}
+            old_names = ({raw_company, job.get("_board_company", ""), job.get("_old_company", ""),
+                          *FORMER_NAMES.get(job.get("company", ""), ())}
                          - {job.get("company", ""), ""})
 
             # Jay's Blocked tab and general applications, for every profile.
