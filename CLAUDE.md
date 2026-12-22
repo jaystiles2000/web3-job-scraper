@@ -32,6 +32,7 @@ Jay's 22 Dec fixes, in this order:
    - **Before merging:** a dry run against the 16 Dec backlog that says how many roles stay with Jay, move to Hugo and drop, and lists every company marked Jay or "check" for him to review.
    - **Decided while building (22 Dec):**
      - A blank Patch cell is watched until the fill step writes one.
+     - **Check rows are watched too, for Solana roles only** (22 Dec). The first fill marked 137 of 250 Targets rows "check", mostly because none of their ads could be read. Leaving them out would have cut the watcher from 209 companies to about 91. A check or blank row only alerts on roles whose ad mentions Solana, SVM or Anchor, so nothing of Hugo's reaches Jay. Only Hugo rows aren't watched. Confirm this with Jay.
      - The fill step runs after the watcher on every watcher run, test runs included (like the finder, it writes the Sheet). It only fills blank cells, and an automatic "check" is looked at again after a week. Its log prints counts only.
      - The watcher follows the feed's rule, so every new role at a Patch = Jay company alerts, not only Solana or Rust ones. Confirm this with Jay after the first week.
      - The catch-up waits for a day the Sheet can be read, so it isn't wasted on a day the Patch column is unknown.
@@ -195,10 +196,10 @@ Never exclude anyone automatically.
 
 **Which clients the BD watcher watches** (Jay, 15 Dec 2026):
 
-- Every current client, Jay's own and colleagues', plus lapsed clients (they count as targets) and the clients that were on the old watcher list. Since the Patch split, only rows whose Patch is Jay (or still blank) are watched. Hugo and check rows aren't, and the finder's "watched in all" counts only those Jay rows.
+- Every current client, Jay's own and colleagues', plus lapsed clients (they count as targets) and the clients that were on the old watcher list. Since the Patch split, rows whose Patch is Hugo aren't watched, and the finder's "watched in all" leaves them out. Jay, check and blank rows are watched.
 - Past clients are not all watched. A past client joins the watch list automatically the first time one of its roles reaches Jay's Solana/Rust feed.
 - Clients sit on the Sheet's Targets tab with a client Source, so they never get a TARGET tag in the feed.
-- The watcher checks every new role with the same rule as Jay's feed. Since the Patch split that means every new role at a Patch = Jay company, and at a row with a blank Patch only roles whose ad mentions Solana, SVM or Anchor. Each alert carries its CLIENT, MY CLIENT, PAST CLIENT or TARGET tag, with "(check)" when only the loose name matched.
+- The watcher checks every new role with the same rule as Jay's feed. Since the Patch split that means every new role at a Patch = Jay company, and at a row whose Patch is check or blank only roles whose ad mentions Solana, SVM or Anchor. Each alert carries its CLIENT, MY CLIENT, PAST CLIENT or TARGET tag, with "(check)" when only the loose name matched.
 - Only a PAST CLIENT tag from the exact name adds a company to the watch list automatically.
 - An ad the watcher can't read is tried on three runs. After that, a role at a MY CLIENT, PAST CLIENT or TARGET company is sent once, marked "Couldn't read the ad, check by hand", with its title and link. A CLIENT (colleague's) role is dropped.
 

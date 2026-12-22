@@ -789,7 +789,7 @@ def _from_board(row: dict, c: BoardCompany, confidence: str, today: str, jobs=No
 
 NEWLY_WATCHED = "newly watched this run"
 WATCHED_IN_ALL = "watched in all"
-PATCH_NOT_JAY = "with a careers page but marked Hugo or check, so not watched"
+PATCH_NOT_JAY = "with a careers page but marked Hugo, so not watched"
 # Counts that aren't news on their own, so they never send a summary.
 NOT_NEWS = ("left for next run", "job boards unreadable", WATCHED_IN_ALL, PATCH_NOT_JAY)
 LISTED_TWICE = "listed twice"
@@ -1148,10 +1148,10 @@ def run(sheet, today: str | None = None, per_run: int = PER_RUN) -> tuple[dict, 
     if WATCHING in counts:
         counts = {NEWLY_WATCHED: counts.pop(WATCHING), **counts}
     counts["left for next run"] = left
-    # The watcher only reads rows whose Patch is Jay (or not filled in yet).
+    # The watcher reads every row whose Patch isn't Hugo.
     watching = [r for r in first_of_each(sheet.targets().records())[0]
                 if (r.get("Status") or "").strip().lower() == WATCHING]
-    counts[WATCHED_IN_ALL] = sum(1 for r in watching if patches.normal(r.get(patches.COLUMN, "")) in (patches.JAY, ""))
+    counts[WATCHED_IN_ALL] = sum(1 for r in watching if patches.normal(r.get(patches.COLUMN, "")) != patches.HUGO)
     others = len(watching) - counts[WATCHED_IN_ALL]
     if others:
         counts[PATCH_NOT_JAY] = others

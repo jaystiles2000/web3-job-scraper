@@ -187,12 +187,21 @@ ROW = {"Company": "Nova Chain", "Status": "watching", "Confidence": "high",
        "Careers URL": "https://jobs.ashbyhq.com/novachain"}
 
 
-def test_the_watcher_only_watches_patch_jay_rows():
+def test_the_watcher_skips_only_patch_hugo_rows():
     assert watch.watchable({**ROW, "Patch": "Jay"})
     assert watch.watchable({**ROW, "Patch": ""})        # until the fill step writes one
+    assert watch.watchable({**ROW, "Patch": "check"})   # Solana roles only, until Jay decides
     assert not watch.watchable({**ROW, "Patch": "Hugo"})
-    assert not watch.watchable({**ROW, "Patch": "check"})
-    assert watch.not_watched_for_patch({**ROW, "Patch": "check"})
+    assert watch.not_watched_for_patch({**ROW, "Patch": "Hugo"})
+    assert not watch.not_watched_for_patch({**ROW, "Patch": "check"})
+
+
+def test_a_check_company_alerts_only_on_solana_roles():
+    w.PATCHES = P.Lookup([{"Company": "Nova Chain", "Patch": "check"}], [])
+    base = {"company": "Nova Chain", "source": "Direct", "url": "https://jobs.ashbyhq.com/novachain/1"}
+    assert w.jay_company_route(base) == ""
+    w.PATCHES = P.Lookup([{"Company": "Nova Chain", "Patch": "Jay"}], [])
+    assert w.jay_company_route(base) == "b"
 
 
 def _sheet(targets=(), clients=()):

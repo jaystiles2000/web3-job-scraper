@@ -242,18 +242,21 @@ def drop_page(sheet, row: dict, company: str, why: str, today: str) -> None:
 
 
 def watchable(row: dict) -> bool:
-    """Watched rows: a careers page found, and the Patch is Jay (Jay, 17 Dec
-    2026: no watcher for Hugo yet). A blank Patch is watched until the fill
-    step writes one. Hugo and check rows aren't watched."""
+    """Watched rows: a careers page found, and the Patch isn't Hugo (Jay, 17
+    Dec 2026: no watcher for Hugo yet). A Jay row alerts on every new role.
+    A blank or check row alerts only on roles whose ad mentions Solana, SVM
+    or Anchor, so nothing of Hugo's is sent and no company drops off the
+    list while Jay reviews the column (22 Dec: the first fill marked over
+    half the Targets rows check, mostly because no ads could be read)."""
     return ((row.get("Status") or "").strip().lower() == d.WATCHING
             and (row.get("Confidence") or "").strip().lower() in WATCHABLE
             and bool((row.get("Careers URL") or "").strip())
-            and patches.normal(row.get(patches.COLUMN, "")) in (patches.JAY, ""))
+            and patches.normal(row.get(patches.COLUMN, "")) != patches.HUGO)
 
 
 def not_watched_for_patch(row: dict) -> bool:
-    """A row the watcher would read if its Patch were Jay."""
-    return (patches.normal(row.get(patches.COLUMN, "")) in (patches.HUGO, patches.CHECK)
+    """A row the watcher would read if its Patch weren't Hugo."""
+    return (patches.normal(row.get(patches.COLUMN, "")) == patches.HUGO
             and watchable({**row, patches.COLUMN: patches.JAY}))
 
 
@@ -341,7 +344,7 @@ def run(sheet, config: dict, today: str, weekend: bool, dry: bool, tagger=None) 
 
     already_sent = feed_sent()
     counts: Counter = Counter(companies=len(rows))
-    counts["not watched (Patch is Hugo or check)"] = sum(not_watched_for_patch(row) for row in records)
+    counts["not watched (Patch is Hugo)"] = sum(not_watched_for_patch(row) for row in records)
     new_by_company: dict[str, list[dict]] = {}
     blocked: list[str] = []
     gone_confirmed: list[str] = []
