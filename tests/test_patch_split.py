@@ -172,10 +172,10 @@ def test_roles_jay_was_sent_since_the_split_stay_out_of_hugos_feed(monkeypatch):
 
 def test_engineering_roles_come_first():
     for title in ("Senior Rust Engineer", "Smart Contract Auditor", "Head of Engineering", "SRE",
-                  "Security Researcher", "CTO", "Data Scientist", "Solidity Developer"):
+                  "Security Researcher", "CTO", "Data Scientist", "Solidity Developer", "Product Engineer"):
         assert w.is_engineering_role(title), title
     for title in ("Technical Recruiter", "Developer Relations Lead", "Sales Engineer", "Head of Growth",
-                  "Brand Designer", "Counsel"):
+                  "Brand Designer", "Counsel", "Product Lead, Developer Experience", "Senior Product Manager"):
         assert not w.is_engineering_role(title), title
 
 

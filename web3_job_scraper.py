@@ -3544,7 +3544,8 @@ _ENGINEERING_RE = re.compile(
     r"data scien\w*|machine learning|qa)\b", re.IGNORECASE)
 _NOT_ENGINEERING_RE = re.compile(
     r"\b(?:recruit\w*|talent|sourcer|developer relations|developer advocate|devrel|developer marketing|"
-    r"community|evangelist|account executive|sales|business development)\b", re.IGNORECASE)
+    r"community|evangelist|account executive|sales|business development|"
+    r"product (?:manager|lead|owner|director|marketing|designer)|head of product|designer)\b", re.IGNORECASE)
 
 
 def is_engineering_role(title: str) -> bool:
