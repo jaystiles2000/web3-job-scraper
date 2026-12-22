@@ -33,6 +33,22 @@ Jay will bring a batch of fixes from the real alerts at the same time. Already a
   - A page Jay deleted or replaced is never suggested again for that company.
   - The rows he already cleared become "no careers page", with "Jay checked, no careers page" in Evidence.
   - Job board lookups and the monthly recheck keep running, so a real page or listing that appears later is still found.
+- **Mute Solana Foundation "Language Lead" roles** (Jay, 17 Dec). 17 of them were in the 16 Dec backlog.
+- **Drop posts from recruitment agencies** (Jay, 17 Dec). Keep a list of agencies Jay can add to himself, for example a Sheet tab, so it needs no PR. Gazelle Global looks like one. Check it is an agency before adding it.
+- **The Ashby board `rain` is Rain (rain.xyz)** (Jay, 17 Dec). The same role came through twice, once named "Rain.fi", which is a different company (part of Jupiter). Name that board Rain, so the copies merge under the right company.
+- **Add Jay's January plan companies to the Targets tab** (Jay, 17 Dec). They are on his Org maps Sheet. One of them came through as NEW on 16 Dec.
+- **A tag from the loose name match says "check"** (Jay, 17 Dec). A company was tagged as a past client because its short name matched a longer name on the Clients tab, like "X" against "X Protocol". A tag that comes only from the looser match (which drops words like Protocol and Labs) is marked "check" until Jay confirms it, for example by adding the exact name to the Clients tab.
+- **Rust-only roles outside Solana go in their own section at the bottom of Jay's digest** (Jay, 17 Dec). These are roles that match on Rust only, with no Solana or Anchor mention, at companies outside the Solana ecosystem, such as Coinbase, Circle, Ripple and Chainalysis.
+- **Clean up the market map (`jay_personal`)** (Jay asked on 17 Dec, so this is allowed). It should no longer show:
+  - Engineering and design roles, such as a DevOps role at Phantom and a designer role at Mysten.
+  - Talent network posts, such as "Connect with a16z crypto talent team".
+  - Titles with the whole ad pasted in, as seen in a Symmetry role. Fix the title instead.
+  - Roles with no company name. Fill the name in from the original ad, or drop the role.
+
+Also agreed for after the pause (new features, Jay 17 Dec):
+
+- **A "Market map" tab in the Sheet.** Append each market map role as a row: company, role, location, link, date first seen.
+- **Flag in-house recruiter and Head of People hires** at Jay's clients and targets in his Solana feed. They are a BD signal, so show them even when the ad doesn't mention Solana or Rust (confirm this with Jay when building).
 
 ## What's in this repo
 
@@ -41,7 +57,7 @@ Jay will bring a batch of fixes from the real alerts at the same time. Already a
 | `web3_job_scraper.py` | Daily job scraper, run by `.github/workflows/scraper.yml`. Builds a Telegram digest per profile: `jay` (Solana/Rust), `hugo` (Rust, crypto-wide) and `jay_personal` (market map). |
 | `bd-watcher/` | Finds each target company's careers page (`discovery.py`), then checks it twice a day and alerts on new roles that match Jay's rule (`watch.py`, `readers.py`). Run by `.github/workflows/bd-watcher.yml`. How it works: `bd-watcher/README.md`. |
 | `send_telegram.py`, `send_email.py` | Send the feed's digests to Telegram. Everything that reaches Jay's own chats (never Hugo's) is also copied, and the last step of each workflow emails the copies to Jay. |
-| `run_guard.py` | Makes the feed run once a day, whichever of its two starts comes first (see "Morning email"). |
+| `run_guard.py` | Makes the feed run once a day: the 06:43 morning run, or the late backup schedule if the morning run failed (see "Morning email"). |
 | `sheet.py`, `company_names.py` | The Google Sheet (Targets, Clients, Memory, Test run and About tabs) and how company names are matched. |
 | `.github/workflows/scraper-dry-run.yml` | Runs on every push to a branch: offline tests, a dry run of the feed and the board audit. Sends and saves nothing. |
 | `tests/` | Offline tests. Made-up company names only. |
@@ -179,7 +195,7 @@ Never exclude anyone automatically.
 Jay wants everything in his inbox by 8:30 UK time so he can use it for the day.
 
 - **The morning runs start at 06:43 UK time.** A Claude scheduled task ("Morning runs for Jay's email") starts the feed and the watcher through GitHub's "run workflow" button, because GitHub's own schedules start hours late. The feed takes about 20 minutes and the watcher about 8, so the emails arrive around 07:05 to 07:15.
-- **The feed runs once a day.** Its old 08:00 UTC schedule stays as a backup. `run_guard.py` skips a run when the feed already finished in the last 20 hours, so whichever starts first runs and the other is skipped. This also keeps the Patch app's `jobs_digest.txt` from being replaced by a near-empty second digest. A run started by hand with "force" ticked always runs.
+- **The feed runs once a day** (fixed 17 Dec). A feed day starts at 06:00 UK time. `run_guard.py` skips a run when the feed already finished successfully since then. So the 06:43 morning run always runs, and the old 08:00 UTC schedule, which starts 8 to 20 hours late, is only a backup that runs on a day the morning run failed. (The first rule, "not in the last 20 hours", let the late backup run every evening and would have skipped every morning run.) This also keeps the Patch app's `jobs_digest.txt` from being replaced by a near-empty second digest. A run started by hand with "force" ticked always runs.
 - **The watcher's morning schedule (06:30 UTC) was removed**, because the 06:43 task replaces it. Its 15:30 UTC schedule stays for the afternoon run.
 - **One email per run, a copy of Jay's Telegram.** Everything sent to Jay's own chats (his feed, the market map, and the watcher's alerts and summaries) is copied, never Hugo's. Backlog files come as attachments. A run that sends Jay nothing sends no email. Subjects are "Job feed, Thu 17 Dec 07:05" and "BD watcher, Thu 17 Dec 06:52". Telegram keeps working as before.
 - Sent from Jay's Gmail with an app password, to his work address. Until the three secrets are set, the email step does nothing and the run still passes. A failed send turns the run red, and the log names only the type of error.
