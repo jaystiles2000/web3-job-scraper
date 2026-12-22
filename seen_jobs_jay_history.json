@@ -167,6 +167,10 @@
     "first_seen": "2026-12-16",
     "ats": "ashby:chainalysis-careers:9446c281-6889-48e6-9719-689d83d0c64d"
   },
+  "job::seniorblockchainsecurityengineer::rain": {
+    "first_seen": "2026-12-16",
+    "ats": "ashby:rain:aa39ee38-a16f-4538-9137-fa517c66fd6b"
+  },
   "job::seniorblockchainsecurityengineer::rainfi": {
     "first_seen": "2026-12-16",
     "ats": "ashby:rain:aa39ee38-a16f-4538-9137-fa517c66fd6b"
@@ -182,6 +186,10 @@
   "job::seniorplatformengineerinfrastructure::helius": {
     "first_seen": "2026-11-25",
     "ats": "ashby:helius:ef6939bf-2f91-44fb-ae32-df9ba9272dc3"
+  },
+  "job::seniorproductmanagerblockchain::rain": {
+    "first_seen": "2026-12-16",
+    "ats": "ashby:rain:f2b4722b-7c9c-4053-9fdd-f04e2cba1ff7"
   },
   "job::seniorproductmanagerblockchain::rainfi": {
     "first_seen": "2026-12-16",
@@ -238,6 +246,10 @@
   "job::softwareengineerenterprisecustody::blockstream": {
     "first_seen": "2026-12-16",
     "ats": "ashby:blockstream:5da66738-0b81-4015-b3c7-c0326a8ffc76"
+  },
+  "job::softwareengineerevm::rain": {
+    "first_seen": "2026-12-16",
+    "ats": "ashby:rain:2e5bcf13-fadd-4b4f-a079-1535b9615aa5"
   },
   "job::softwareengineerevm::rainfi": {
     "first_seen": "2026-12-16",
@@ -298,6 +310,10 @@
   "job::uxresearcher::phantom": {
     "first_seen": "2026-11-07",
     "ats": "ashby:phantom:0c422449-5b05-41ee-a000-0d5c04f78bea"
+  },
+  "job::vpinternationalcommunications::solanafoundation": {
+    "first_seen": "2026-12-22",
+    "ats": "ashby:solana-foundation:56056fc9-2fc1-4774-9aa9-838d0c6506ef"
   },
   "job::web3securityengineer::skymavis": {
     "first_seen": "2026-05-14",

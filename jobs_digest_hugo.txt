@@ -1,6 +1,6 @@
-🏦 <b>Big Co Jobs — 21 Dec 2026 17:25</b>
-<i>1 roles from larger companies</i>
+🆕 <b>Rust (crypto-wide) Jobs — 22 Dec 2026 15:28</b>
+<i>1 new jobs</i>
 
-<b>Staff DevOps Engineer, Cyber Intelligence (TLV)</b>
-🏢 Chainalysis
-🔗 https://jobs.ashbyhq.com/chainalysis-careers/f0dd2ad8-78ee-4b2e-976f-d4bef7242879
+<b>Senior Rust Engineer</b>
+🏢 Polygon
+🔗 https://www.ethereumjobboard.com/jobs/polygon-senior-rust-engineer

@@ -1,27 +1,2 @@
-🆕 <b>Solana / Rust Jobs — 21 Dec 2026 17:25</b>
-<i>2 new jobs</i>
-
-<b>Streaming Engineering Lead</b>
-🏢 Triton One
-📍 Remote
-🔗 https://jobs.solana.com/companies/triton-one-2/jobs/103605844-103605844-streaming-engineering-lead
-
-<b>Streaming Engineering Lead</b>
-🏢 Solana
-🔗 https://jobs.electriccapital.com/companies/solana-2/jobs/103651307-103651307-streaming-engineering-lead
-
-
-🏦 <b>Big Co Jobs — 21 Dec 2026 17:25</b>
-<i>2 roles from larger companies</i>
-
-<b>Staff DevOps Engineer, Cyber Intelligence (TLV)</b>
-🏢 Chainalysis
-🔁 Also on: cryptojobslist.com, theblockchainassociation.org
-🔗 https://jobs.ashbyhq.com/chainalysis-careers/f0dd2ad8-78ee-4b2e-976f-d4bef7242879
-
-<b>Senior Manager, Software and Digital Assets Technology Audit</b>
-🏢 Okx
-📍 Singapore
-🔗 https://jobs.theblockchainassociation.org/companies/okx/jobs/103656426-103656426-senior-manager-software-and-digital-assets-technology-audit
-
-🔎 Couldn't read full ads on linkedin.com (bot check or sign-in wall). Worth a look by hand.
+<b>Solana / Rust — 22 Dec 2026</b>
+No new jobs since last run.
