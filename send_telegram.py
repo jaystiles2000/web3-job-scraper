@@ -40,7 +40,12 @@ PROFILES = [
     ("hugo",         "Hugo (Rust crypto)", "jobs_digest_hugo.txt",         "TELEGRAM_CHAT_ID_HUGO"),
     ("jay_personal", "Jay (market map)",   "jobs_digest_jay_personal.txt", "TELEGRAM_CHAT_ID_JAY_PERSONAL"),
 ]
-TAGGED_PROFILES = {"jay"}
+# Hugo's tags (Jay, 17 Dec 2026) are in his Telegram only: his chat is never
+# copied for email, and the committed digests carry no tags.
+TAGGED_PROFILES = {"jay", "hugo"}
+# How a tag reads in each feed. Hugo sees Jay's own clients as JAY'S CLIENT,
+# and gets no NEW tag.
+PROFILE_LABELS = {"hugo": {"MY CLIENT": "JAY'S CLIENT", "NEW": ""}}
 # Jay's own chats: what reaches them is copied for his email too.
 JAYS_CHATS = ("TELEGRAM_CHAT_ID", "TELEGRAM_CHAT_ID_JAY_PERSONAL")
 
@@ -109,13 +114,28 @@ class Tagger:
             return TAG_TARGET
         return None
 
-    def tag_for(self, company: str) -> str:
-        return (self._lookup(exact_company_key(company), self.exact_clients, self.exact_targets)
-                or self._lookup(normalise_company(company), self.clients, self.targets)
-                or TAG_NEW)
+    def match(self, company: str) -> tuple[str, bool]:
+        """(tag, True when only the looser name matched)."""
+        exact = self._lookup(exact_company_key(company), self.exact_clients, self.exact_targets)
+        if exact:
+            return exact, False
+        loose = self._lookup(normalise_company(company), self.clients, self.targets)
+        return (loose, True) if loose else (TAG_NEW, False)
 
-    def tag_digest(self, body: str, prefix: str = "🏷 ") -> tuple[str, dict]:
-        """Insert a tag line after every company line. Returns (text, counts)."""
+    def tag_for(self, company: str) -> str:
+        return self.match(company)[0]
+
+    def label(self, company: str, profile: str = "jay") -> str:
+        """The tag as shown. A tag from the loose name match only (which
+        drops words like Labs and Protocol) says "check" until Jay adds the
+        exact name to the Clients tab (Jay, 17 Dec 2026)."""
+        tag, loose = self.match(company)
+        return show_tag(tag, loose, profile)
+
+    def tag_digest(self, body: str, prefix: str = "🏷 ", profile: str = "jay") -> tuple[str, dict]:
+        """Insert a tag line after every company line. Returns (text, counts).
+        last_names only holds exact matches, so a loose match never adds a
+        company to the watch list by itself."""
         counts: dict[str, int] = {}
         self.last_names = {}
         out: list[str] = []
@@ -125,11 +145,25 @@ class Tagger:
             if m:
                 company = re.sub(r"<[^>]+>", "", m.group(1))
                 company = company.replace("&amp;", "&").strip()
-                tag = self.tag_for(company)
+                tag, loose = self.match(company)
                 counts[tag] = counts.get(tag, 0) + 1
-                self.last_names.setdefault(tag, set()).add(company)
-                out.append(f"{prefix}{tag}")
+                if not loose:
+                    self.last_names.setdefault(tag, set()).add(company)
+                shown = show_tag(tag, loose, profile)
+                if shown:
+                    out.append(f"{prefix}{shown}")
         return "\n".join(out), counts
+
+
+def show_tag(tag: str, loose: bool, profile: str = "jay") -> str:
+    """CLIENT, PAST CLIENT and so on as a feed shows them. "" means no tag line."""
+    short = tag.split(" (")[0]
+    shown = PROFILE_LABELS.get(profile, {}).get(short, tag if not loose else short)
+    if not shown:
+        return ""
+    if loose and tag != TAG_NEW:
+        return f"{shown.split(' (')[0]} (check)"
+    return shown
 
 
 def copy_for_email(chat_id: str, text: str | None = None, filename: str = "", content: str = "") -> None:
@@ -203,7 +237,7 @@ def send_document(token: str, chat_id: str, filename: str, content: str) -> None
 
 def prepare(name: str, body: str, tagger: Tagger) -> tuple[str, dict]:
     if name in TAGGED_PROFILES:
-        return tagger.tag_digest(body)
+        return tagger.tag_digest(body, profile=name)
     return body, {}
 
 
@@ -293,6 +327,11 @@ def main(folder: Path = Path(".")) -> int:
                 send_document(token, chat_id, f"{name}_backlog.txt", content)
                 past_clients |= shown
                 print(f"  {label}: backlog file sent")
+            catch_up = folder / f"catch_up_{name}.txt"
+            if catch_up.exists():
+                content, _ = prepare(name, catch_up.read_text(encoding="utf-8"), tagger)
+                send_document(token, chat_id, f"{name}_catch_up.txt", content)
+                print(f"  {label}: catch-up file sent")
         except Exception as e:  # keep going for the other profiles
             print(f"  {label}: SEND FAILED: {type(e).__name__}")
     add_past_clients_to_watch_list(past_clients)

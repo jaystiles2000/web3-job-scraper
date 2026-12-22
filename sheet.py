@@ -20,6 +20,8 @@ reorder or add columns):
   Test run        what the last test run would have sent
   Sectors         Jay's one-off import of Company_Sectors.csv. Used once
                   to fill the Sector columns, then renamed "Sectors (used)"
+  Plan            Jay's pasted plan list (see patches.py). Used once, then
+                  renamed "Plan (used)"
 
 Needs two GitHub secrets: GOOGLE_SERVICE_ACCOUNT_JSON (the service
 account's key file) and SHEET_ID (from the Sheet's web address).
@@ -47,9 +49,11 @@ SUGGESTED_COL = "Suggested page"
 REJECTED_COL = "Rejected pages"
 TARGET_COLUMNS = ["Company", "Source", "Website", "Careers URL", "Platform", "How read",
                   "Confidence", "Evidence", "Status", "Last checked", "Jay's notes", "Sector",
-                  SUGGESTED_COL, REJECTED_COL]
+                  SUGGESTED_COL, REJECTED_COL, "Patch", "Patch evidence"]
 MEMORY_COLUMNS = ["Company", "Kind", "Key", "Value", "Updated"]
-CLIENT_COLUMNS = ["Company", "Status", "Notes", "Sector"]
+CLIENT_COLUMNS = ["Company", "Status", "Notes", "Sector", "Patch", "Patch evidence"]
+# Jay, 17 Dec 2026: "I keep Solana, Hugo gets non-Solana Rust" (see patches.py).
+PATCH_VALUES = ["Jay", "Hugo", "check"]
 
 # Client Status values, the same words as the suffixes in PLEXUS_CLIENTS.
 # A blank or unrecognised Status counts as current, the cautious choice
@@ -116,7 +120,7 @@ ABOUT_TEXT = [
     ["Add a target by typing its name in a new row. To remove a target, delete its row."],
     ["Current, mine and lapsed clients are added here by themselves. Past clients are added when one of their roles reaches your feed."],
     ["The watcher finds its website and careers page by itself on its next run, and fills in the other columns."],
-    ["Confidence: high, medium and check rows are watched. Uncertain rows are not watched until you check them."],
+    ["Confidence: high, medium and check rows are watched, if their Patch is Jay. Uncertain rows are not watched until you check them."],
     ["Confidence 'check': matched on name alone, and names can clash. Its alerts say so. If it's the right company, set Confidence to 'confirmed by Jay'. If not, set Status to 'off' or paste the right careers page and clear Status."],
     ["Found a careers page the watcher missed (Status 'no careers page' or 'website not found')? Paste it into Careers URL. The next run checks it and starts watching."],
     ["Status 'website not found': you can add the Website instead, and the next run looks for the careers page."],
@@ -134,6 +138,12 @@ ABOUT_TEXT = [
     ["Sectors (used): the file that filled it. Safe to delete."],
     [""],
     ["Blocked: companies and titles that never reach you, in any feed or watcher alert. One per row: a Company (it also blocks names that start with the same words, like 'Nova' blocks 'Nova Labs'), or a 'Title starts with' (like 'Language Lead'). Why is for your notes. Add or delete rows any time. The next run uses them."],
+    [""],
+    ["Patch (Clients and Targets tabs): Jay, Hugo or check. Jay keeps Solana, Hugo gets non-Solana Rust."],
+    ["Jay: every role at the company comes to your feed, and the watcher watches it (only Jay companies are watched). Hugo: its Rust roles go to Hugo. A role that mentions Solana, SVM or Anchor still comes to you. check: not sure yet, please choose."],
+    ["The watcher fills a blank Patch by itself. Jay if the company is on jobs.solana.com or at least 2 of its recent ads (and a third of them) mention Solana, SVM or Anchor. check for a weaker sign (one ad, its website, its GitHub) or when nothing could be read. Hugo if its ads show no sign at all."],
+    ["Patch evidence says why. A Patch you type yourself always wins: the watcher never changes it again and marks it 'set by Jay'. Clear the cell to let the watcher fill it again. An automatic 'check' is looked at again each week."],
+    ["Plan: paste a list into a tab named Plan, with the columns Company, Also known as, Website and Patch. The next run sets the Patch on those companies' Clients and Targets rows (exact name or one of the other names), adds the rest to the Targets tab, then renames the tab 'Plan (used)', which is safe to delete."],
     [""],
     ["Watcher memory: the watcher's own notes (jobs already seen, cooldowns). Please don't edit it."],
     ["Test run: what the last test run would have sent you on Telegram. Safe to ignore or clear."],
@@ -313,15 +323,22 @@ class Sheet:
         """A dropdown on the Clients tab's Status column, so a typo can't
         slip in. Set on every run, so a new Status (like closed) appears.
         Best effort: the Sheet works the same without it."""
+        self._dropdown(self.clients(), "Status", CLIENT_STATUSES)
+
+    def patch_dropdowns(self) -> None:
+        """A Jay / Hugo / check dropdown on the Patch column of both tabs."""
+        for tab in (self.targets(), self.clients()):
+            self._dropdown(tab, "Patch", PATCH_VALUES)
+
+    def _dropdown(self, tab: "Tab", column: str, values: list[str]) -> None:
         try:
-            tab = self.clients()
             tab.records()
-            col = tab._header.index("Status")
+            col = tab._header.index(column)
             self.book.batch_update({"requests": [{"setDataValidation": {
                 "range": {"sheetId": tab.ws.id, "startRowIndex": 1,
                           "startColumnIndex": col, "endColumnIndex": col + 1},
                 "rule": {"condition": {"type": "ONE_OF_LIST",
-                                       "values": [{"userEnteredValue": v} for v in CLIENT_STATUSES]},
+                                       "values": [{"userEnteredValue": v} for v in values]},
                          "showCustomUi": True, "strict": False}}}]})
         except Exception:  # noqa: BLE001
             pass

@@ -53,15 +53,25 @@ def test_company_name_is_never_searched(web):
     assert select([j]) == []
 
 
-def test_rust_needs_crypto_context(web):
-    """A Rust ad on a generalist VC board is only kept if the ad shows crypto."""
+def test_rust_alone_no_longer_reaches_jay(web):
+    """The Patch split (Jay, 17 Dec 2026): a Rust role at a company that isn't
+    one of Jay's Solana companies goes to Hugo, even with crypto in the ad."""
     plain = job("Backend Engineer", "Healthco", "https://talent.octopusventures.com/companies/healthco/jobs/1-backend",
                 "Octopus Ventures")
     web.getro_job_page(plain["url"], "Rust services for patient records.", "Healthco")
     crypto = job("Backend Engineer", "Chainco", "https://talent.octopusventures.com/companies/chainco/jobs/2-backend",
                  "Octopus Ventures")
     web.getro_job_page(crypto["url"], "Rust services for our blockchain settlement layer.", "Chainco")
-    assert titles(select([plain, crypto])) == [("Backend Engineer", "Chainco")]
+    assert select([plain, crypto]) == []
+    assert crypto["_jid"] in w.JAY_RUST_FOR_HUGO
+
+
+def test_solana_needs_crypto_context(web):
+    """A Solana mention on a generalist VC board is only kept if the ad shows crypto."""
+    crypto = job("Backend Engineer", "Chainco", "https://talent.octopusventures.com/companies/chainco/jobs/2-backend",
+                 "Octopus Ventures")
+    web.getro_job_page(crypto["url"], "Build our Solana settlement layer.", "Chainco")
+    assert titles(select([crypto])) == [("Backend Engineer", "Chainco")]
 
 
 def test_crypto_only_board_gives_context(web):
@@ -238,14 +248,14 @@ def test_unreadable_ad_is_retried_next_run(web):
 
 
 def test_struggling_to_hire_two_to_three_months(web):
-    j = job("Senior Rust Engineer", "Helius", f"https://jobs.ashbyhq.com/helius/{HELIUS_PRIVACY}", "Direct",
+    j = job("Senior Solana Engineer", "Helius", f"https://jobs.ashbyhq.com/helius/{HELIUS_PRIVACY}", "Direct",
             posted_at="2026-10-01")
     out = select([j])
     assert out[0]["_struggling"] == "open since Oct 2026 (2 months)"
 
 
 def test_recent_role_has_no_struggling_flag(web):
-    j = job("Senior Rust Engineer", "Helius", f"https://jobs.ashbyhq.com/helius/{HELIUS_PRIVACY}", "Direct",
+    j = job("Senior Solana Engineer", "Helius", f"https://jobs.ashbyhq.com/helius/{HELIUS_PRIVACY}", "Direct",
             posted_at="2026-11-20")
     assert select([j])[0]["_struggling"] == ""
 
@@ -255,7 +265,7 @@ def test_recent_role_has_no_struggling_flag(web):
 # ---------------------------------------------------------------------------
 
 def test_role_older_than_three_months_hidden_and_remembered(web):
-    j = job("Senior Rust Engineer", "Helius", f"https://jobs.ashbyhq.com/helius/{HELIUS_PRIVACY}", "Direct",
+    j = job("Senior Solana Engineer", "Helius", f"https://jobs.ashbyhq.com/helius/{HELIUS_PRIVACY}", "Direct",
             posted_at="2026-04-01")
     seen, history = {}, {}
     assert select([j], seen=seen, history=history) == []
@@ -267,7 +277,7 @@ def test_role_older_than_three_months_hidden_and_remembered(web):
 
 
 def test_exactly_three_months_still_shows(web):
-    j = job("Senior Rust Engineer", "Helius", f"https://jobs.ashbyhq.com/helius/{HELIUS_PRIVACY}", "Direct",
+    j = job("Senior Solana Engineer", "Helius", f"https://jobs.ashbyhq.com/helius/{HELIUS_PRIVACY}", "Direct",
             posted_at="2026-09-15")
     assert len(select([j])) == 1
 
@@ -283,18 +293,18 @@ def test_role_with_no_posting_date_is_shown(web):
 def test_old_copy_makes_the_merged_role_old(web):
     """A role still listed on a VC board since 2024 is old even if another
     site copied it last week."""
-    fresh = job("Senior Rust Engineer", "Helius", "https://web3.career/senior-rust-engineer-helius/7", "Web3.career",
+    fresh = job("Senior Rust Engineer", "Kite Chain", "https://web3.career/senior-rust-engineer-kite/7", "Web3.career",
                 posted_at="2026-12-01")
-    stale = job("Senior Rust Engineer", "Helius", "https://jobs.solana.com/companies/helius/jobs/42-senior-rust-engineer",
-                "SolanaJobs", posted_at="2024-12-01")
-    web.jsonld_page(fresh["url"], "Rust at a Solana RPC company.", company="Helius")
-    web.getro_job_page(stale["url"], "Rust at a Solana RPC company.", "Helius")
+    stale = job("Senior Rust Engineer", "Kite Chain", "https://jobs.dragonfly.xyz/companies/kite/jobs/42-senior-rust-engineer",
+                "Dragonfly", posted_at="2024-12-01")
+    web.jsonld_page(fresh["url"], "Rust at a Solana RPC company.", company="Kite Chain")
+    web.getro_job_page(stale["url"], "Rust at a Solana RPC company.", "Kite Chain")
     assert select([fresh, stale]) == []
 
 
 def test_repost_of_old_role_sent_once_then_not_again(web):
     old_id = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
-    j = job("Senior Rust Engineer", "Helius", f"https://jobs.ashbyhq.com/helius/{HELIUS_PRIVACY}", "Direct",
+    j = job("Senior Solana Engineer", "Helius", f"https://jobs.ashbyhq.com/helius/{HELIUS_PRIVACY}", "Direct",
             posted_at="2026-04-01")
     seen = {j["_jid"]: "2026-05-01"}
     history = {j["_jid"]: {"first_seen": "2026-05-01", "ats": f"ashby:helius:{old_id}"}}
@@ -305,17 +315,17 @@ def test_repost_of_old_role_sent_once_then_not_again(web):
 
 
 def test_dry_run_report_says_why_old_roles_drop(web, tmp_path):
-    j = job("Senior Rust Engineer", "Helius", f"https://jobs.ashbyhq.com/helius/{HELIUS_PRIVACY}", "Direct",
+    j = job("Senior Solana Engineer", "Helius", f"https://jobs.ashbyhq.com/helius/{HELIUS_PRIVACY}", "Direct",
             posted_at="2026-04-01")
     w._write_dry_run_report([j], tmp_path, TODAY)
     report = (tmp_path / "jay_report.txt").read_text()
     assert "KEPT after merging duplicates: 0" in report
-    assert "DROP  | posted 2026-04-01, older than 3 months | Senior Rust Engineer" in report
+    assert "DROP  | posted 2026-04-01, older than 3 months | Senior Solana Engineer" in report
 
 
 def test_struggling_to_hire_repost(web):
     old_id = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
-    j = job("Senior Rust Engineer", "Helius", f"https://jobs.ashbyhq.com/helius/{HELIUS_PRIVACY}", "Direct")
+    j = job("Senior Solana Engineer", "Helius", f"https://jobs.ashbyhq.com/helius/{HELIUS_PRIVACY}", "Direct")
     seen = {j["_jid"]: "2026-10-01"}
     history = {j["_jid"]: {"first_seen": "2026-10-01", "ats": f"ashby:helius:{old_id}"}}
     out = select([j], seen=seen, history=history)
@@ -327,7 +337,8 @@ def test_struggling_to_hire_repost(web):
 
 
 def test_linkedin_sign_in_wall_is_flagged_not_bypassed(web):
-    j = job("Rust Engineer", "Someco", "https://www.linkedin.com/jobs/view/rust-engineer-at-someco-123", "LinkedIn")
+    j = job("Rust/Anchor Developer", "Someco", "https://www.linkedin.com/jobs/view/rust-anchor-developer-at-someco-123",
+            "LinkedIn")
     web.add_html(j["url"], "<html>Sign in</html>", final_url="https://www.linkedin.com/authwall?trk=x")
     out = select([j])
     assert len(out) == 1 and out[0]["_check_by_hand"]
@@ -400,7 +411,8 @@ def test_no_company_copy_not_merged_when_two_companies_share_the_title(web):
     defi = job("Senior Rust Engineer, Data Platform", "", "https://defi-jobs.xyz/jobs/1", "DeFiJobsXYZ")
     web.add_html(defi["url"], "<html><body>loading</body></html>")
     out = select([helius, other, defi])
-    assert len(out) == 3
+    # The unreadable copy joins neither role, and on its own it waits until its ad can be read.
+    assert len(out) == 2 and all(o["also_on"] == [] for o in out)
 
 
 def test_short_title_with_no_company_is_never_merged_by_title(web):
@@ -410,7 +422,8 @@ def test_short_title_with_no_company_is_never_merged_by_title(web):
     defi2 = job("Rust Engineer", "", "https://defi-jobs.xyz/jobs/3", "DeFiJobsXYZ")
     for d in (defi1, defi2):
         web.add_html(d["url"], "<html><body>loading</body></html>")
-    assert len(select([acme, defi1, defi2])) == 3
+    out = select([acme, defi1, defi2])
+    assert len(out) == 1 and out[0]["also_on"] == []
 
 
 def test_pay_note_ignored_when_comparing_titles():
@@ -424,7 +437,7 @@ def test_garbled_list_title_replaced_by_the_ads_own_title(web):
                "company rooted in crypto values.RustCompetitiveRemote · 131d")
     j = job(garbled, "", "https://blockchain.works-hub.com/jobs/remote-senior-software-engineer-rust-backend-364",
             "BlockchainWorks")
-    web.jsonld_page(j["url"], "Build Kraken's crypto exchange backend in Rust.", company="Kraken",
+    web.jsonld_page(j["url"], "Build Kraken's crypto exchange backend in Rust, with Solana staking.", company="Kraken",
                     title="Senior Software Engineer - Rust - Backend")
     out = select([j])
     assert titles(out) == [("Senior Software Engineer - Rust - Backend", "Kraken")]

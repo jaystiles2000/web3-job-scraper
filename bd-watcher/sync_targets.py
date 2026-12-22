@@ -21,6 +21,10 @@ already on the Targets tab.
 Once only: if Jay has imported his Company_Sectors file as a tab, the
 Sector column on the Clients and Targets tabs is filled from it.
 
+Once per list: if Jay has pasted a list into a tab named Plan (Jay, 17 Dec
+2026), each company's Patch is set from it, and the companies on neither
+tab are added to the Targets tab (see patches.py).
+
 Prints counts only: the repo and its logs are public.
 """
 from __future__ import annotations
@@ -33,6 +37,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent))
 sys.path.insert(0, str(HERE))
 
+import patches  # noqa: E402
 from sheet import SOURCE_CLIENTS, SOURCE_TARGETS, WATCHED_STATUSES, merge_targets, open_sheet  # noqa: E402
 
 
@@ -52,6 +57,12 @@ def sync(sheet, env=os.environ) -> dict:
     except Exception as e:  # noqa: BLE001  never stop the watcher over the sector import
         sectors = {f"sector import failed ({type(e).__name__}), tried again next run": 1}
     counts.update(sectors or {})
+    try:
+        plan = patches.import_plan(sheet)
+    except Exception as e:  # noqa: BLE001  never stop the watcher over the plan
+        plan = {f"Plan tab import failed ({type(e).__name__}), tried again next run": 1}
+    counts.update({f"{k} (Plan tab)": v for k, v in (plan or {}).items()})
+    sheet.patch_dropdowns()
     return counts
 
 

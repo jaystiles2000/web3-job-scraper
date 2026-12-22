@@ -88,11 +88,35 @@ def test_tag_digest_only_adds_lines():
     assert counts == {st.TAG_NEW: 1, st.TAG_TARGET: 1}
 
 
-def test_only_jays_digest_is_tagged():
+def test_jay_and_hugo_are_tagged_not_the_market_map():
     t = st.Tagger(CLIENTS, TARGETS)
-    body = "<b>Role</b>\n🏢 Acme\n🔗 https://x"
-    assert st.prepare("hugo", body, t)[0] == body
-    assert "🏷" in st.prepare("jay", body, t)[0]
+    body = "<b>Role</b>\n🏢 Acme Labs\n🔗 https://x"
+    assert st.prepare("jay_personal", body, t)[0] == body
+    assert "🏷 CLIENT (check owner before contacting)" in st.prepare("jay", body, t)[0]
+    assert "🏷 CLIENT (check owner before contacting)" in st.prepare("hugo", body, t)[0]
+
+
+def test_hugo_sees_jays_own_clients_and_no_new_tag():
+    t = st.Tagger(CLIENTS, TARGETS)
+    text = st.prepare("hugo", "Role\n🏢 Bolt Protocol\nRole\n🏢 Zephyr Chain\nRole\n🏢 Nova", t)[0]
+    assert "🏷 JAY'S CLIENT" in text and "MY CLIENT" not in text
+    assert "🏷 TARGET" in text and "NEW" not in text
+    assert text.count("🏷") == 2
+    # Jay still sees his own label.
+    assert "🏷 MY CLIENT" in st.prepare("jay", "Role\n🏢 Bolt Protocol", t)[0]
+
+
+def test_loose_name_match_says_check_and_never_joins_the_watch_list():
+    """Jay, 17 Dec 2026: a short name matched a longer client name. Only the
+    exact name on the Clients tab gives the tag without "check"."""
+    t = st.Tagger(CLIENTS, TARGETS)
+    text, counts = st.prepare("jay", "Role\n🏢 Acme\nRole\n🏢 Cobalt\nRole\n🏢 Cobalt Finance", t)
+    assert "🏷 CLIENT (check)" in text
+    assert "🏷 PAST CLIENT (check)" in text
+    assert counts[st.TAG_PAST_CLIENT] == 2
+    assert t.last_names[st.TAG_PAST_CLIENT] == {"Cobalt Finance"}
+    assert st.prepare("hugo", "Role\n🏢 Bolt Labs", t)[0].endswith("🏷 JAY'S CLIENT (check)")
+    assert t.label("Acme") == "CLIENT (check)" and t.tag_for("Acme") == st.TAG_CLIENT
 
 
 def test_main_prints_counts_only(tmp_path, monkeypatch, capsys):
