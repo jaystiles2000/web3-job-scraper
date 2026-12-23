@@ -1,6 +1,5 @@
-🆕 <b>Rust (crypto-wide) Jobs — 22 Dec 2026 15:28</b>
+🆕 <b>Rust (crypto-wide) Jobs — 23 Dec 2026 06:51</b>
 <i>1 new jobs</i>
 
-<b>Senior Rust Engineer</b>
-🏢 Polygon
-🔗 https://www.ethereumjobboard.com/jobs/polygon-senior-rust-engineer
+<b>Senior Software Engineer - Rust - Consumer Growth</b>
+🔗 https://defi-jobs.xyz/jobs/33510297
