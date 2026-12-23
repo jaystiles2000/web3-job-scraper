@@ -360,7 +360,9 @@ def test_jays_rule_reads_the_full_ad(net, capsys):
     no = {"title": "Office Manager", "url": "https://jobs.ashbyhq.com/nova/0b6a7c1e-2222-4a2b-9c3d-bbbbbbbbbbbb"}
     assert watch.matches_jay("Secret Nova Co", yes) is True
     assert watch.matches_jay("Secret Nova Co", no) is False
-    assert watch.matches_jay("Secret Nova Co", {"title": "Rust Engineer", "url": "https://nova.xyz/1"}) is True
+    # Rust alone is Hugo's (the Patch split), so the ad must be read for Solana.
+    # This one can't be read, so it is tried again next run.
+    assert watch.matches_jay("Secret Nova Co", {"title": "Rust Engineer", "url": "https://nova.xyz/1"}) is None
     out = capsys.readouterr()
     assert "Secret Nova Co" not in out.out + out.err and "nova" not in (out.out + out.err).lower()
 

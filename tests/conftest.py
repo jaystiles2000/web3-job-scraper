@@ -124,6 +124,13 @@ class FakeWeb:
 def built_in_blocklist(monkeypatch):
     """Each test starts with the built-in block list, not one a test set."""
     monkeypatch.setattr(w, "BLOCKLIST", None)
+    # And with no Patch column read and nothing routed yet (the Patch split).
+    monkeypatch.setattr(w, "PATCHES", None)
+    monkeypatch.setattr(w, "SOLANA_BOARD_KEYS", set())
+    monkeypatch.setattr(w, "JAY_TAKEN", set())
+    monkeypatch.setattr(w, "JAY_NOT_JAYS", set())
+    monkeypatch.setattr(w, "PATCH_SPLIT_FROM", "")
+    monkeypatch.setattr(w, "JAY_RUST_FOR_HUGO", set())
 
 
 @pytest.fixture

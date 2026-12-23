@@ -5,10 +5,18 @@ name: Web3 Job Scraper (dry run)
 # commits nothing back, so the real daily run is not affected. The
 # would-be digests are saved as a downloadable artifact for 3 days.
 
+# Started by hand with "with_sheet" ticked, it also reads the Sheet (never
+# writes it) for the Patch column, and prints counts only: the log is public
+# and the Sheet holds Jay's client and target lists. Nothing is uploaded then.
 on:
   push:
     branches: ['claude/**']
   workflow_dispatch:
+    inputs:
+      with_sheet:
+        description: "Read the Sheet for the Patch column (counts only in the log, no files uploaded)"
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -27,22 +35,30 @@ jobs:
 
       - name: Install dependencies
         run: |
-          pip install requests pyyaml beautifulsoup4 feedparser lxml playwright pytest
+          pip install requests pyyaml beautifulsoup4 feedparser lxml playwright pytest gspread google-auth
           python -m playwright install --with-deps chromium
 
       - name: Offline tests
         run: python -m pytest -q tests
 
       - name: Dry run (nothing sent, nothing saved)
-        run: python web3_job_scraper.py --dry-run
+        env:
+          GOOGLE_SERVICE_ACCOUNT_JSON: ${{ inputs.with_sheet && secrets.GOOGLE_SERVICE_ACCOUNT_JSON || '' }}
+          SHEET_ID:                    ${{ inputs.with_sheet && secrets.SHEET_ID || '' }}
+        run: python web3_job_scraper.py --dry-run ${{ inputs.with_sheet && '--with-sheet' || '' }}
+
+      - name: Patch split replay (counts only)
+        if: always()
+        run: cat dry_run/patch_replay.txt || true
 
       - name: Board audit
         if: always()
         run: mkdir -p dry_run && python tools/audit_boards.py > dry_run/board_audit.txt
 
       - name: Show results
-        # Only public job-ad text, never client or target tags.
-        if: always()
+        # Only public job-ad text, never client or target tags. Skipped when
+        # the Sheet was read, as roles at companies marked Jay would show.
+        if: always() && !inputs.with_sheet
         run: |
           echo "===== Test cases ====="
           python tools/check_test_cases.py dry_run/jay_report.txt || true
@@ -52,11 +68,17 @@ jobs:
           cat dry_run/jobs_digest.txt || true
           echo "===== Jay backlog file (first 150 lines) ====="
           head -n 150 dry_run/backlog_jay.txt || true
+          echo "===== Jay catch-up file (first 80 lines) ====="
+          head -n 80 dry_run/catch_up_jay.txt || true
+          echo "===== Hugo digest message ====="
+          cat dry_run/jobs_digest_hugo.txt || true
+          echo "===== Hugo backlog file (first 120 lines) ====="
+          head -n 120 dry_run/backlog_hugo.txt || true
           echo "===== Kept roles ====="
           sed -n '/^KEPT after merging/,/^All decisions/p' dry_run/jay_report.txt || true
 
       - name: Upload would-be digests
-        if: always()
+        if: always() && !inputs.with_sheet
         uses: actions/upload-artifact@v4
         with:
           name: dry-run-output

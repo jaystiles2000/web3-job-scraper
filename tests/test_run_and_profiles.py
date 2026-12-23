@@ -58,10 +58,14 @@ def _rust_jobs(n, company="Helius"):
              "source": "Direct", "location": ""} for i in range(n)]
 
 
-def _serve_rust(web, jobs):
+def _serve_rust(web, jobs, text="Solana infrastructure in Rust."):
     for j in jobs:
         slug, jid = j["url"].split("/")[-2:]
-        web.ashby_ad(slug, jid, "Solana infrastructure in Rust.")
+        web.ashby_ad(slug, jid, text)
+
+
+def _state(tmp_path):
+    return json.loads((tmp_path / "feed_state.json").read_text())
 
 
 def _mark_upgraded(tmp_path):
@@ -89,9 +93,11 @@ def test_first_run_sends_backlog_as_one_file(web, tmp_path, monkeypatch):
     backlog = (tmp_path / "backlog_jay.txt").read_text()
     assert backlog.count("Rust Engineer") == 300 and "<b>" not in backlog
     assert len(json.loads((tmp_path / "seen_jobs.json").read_text())) >= 300
-    assert json.loads((tmp_path / "feed_state.json").read_text()) == {"jay_feed_version": w.JAY_FEED_VERSION}
-    # Hugo gets the same treatment in his own chat.
-    assert "Backlog after the feed upgrade: 300 roles" in (tmp_path / "jobs_digest_hugo.txt").read_text()
+    state = _state(tmp_path)
+    assert state["jay_feed_version"] == w.JAY_FEED_VERSION
+    assert state["patch_split_from"] == datetime.now().strftime("%Y-%m-%d")
+    # These ads mention Solana, so they are Jay's (the Patch split) and not Hugo's.
+    assert "No new jobs" in (tmp_path / "jobs_digest_hugo.txt").read_text()
 
     # Second run: nothing new, normal behaviour, no backlog file left behind.
     _run(tmp_path, monkeypatch, jobs)
@@ -247,14 +253,20 @@ def test_backlog_mode_continues_until_everything_read(web, tmp_path, monkeypatch
     _serve_rust(web, jobs)
     monkeypatch.setattr(w, "JAY_MAX_DESCRIPTION_FETCHES", 0)
     _run(tmp_path, monkeypatch, jobs)
-    assert not (tmp_path / "feed_state.json").exists()
+    first = _state(tmp_path)
+    assert "jay_feed_version" not in first
+    # The day the split began is kept, so Jay's roles from today stay his.
+    assert first["patch_split_from"] == datetime.now().strftime("%Y-%m-%d")
     monkeypatch.setattr(w, "JAY_MAX_DESCRIPTION_FETCHES", 100)
     w.JAY_FETCH_STATS["over_budget"] = 0
     _run(tmp_path, monkeypatch, jobs)
-    assert (tmp_path / "feed_state.json").exists()
+    assert _state(tmp_path)["jay_feed_version"] == w.JAY_FEED_VERSION
+    assert _state(tmp_path)["patch_split_from"] == first["patch_split_from"]
 
 
-def test_old_roles_hidden_for_jay_but_still_reach_hugo(web, tmp_path, monkeypatch):
+def test_old_solana_role_hidden_for_jay_and_not_sent_to_hugo(web, tmp_path, monkeypatch):
+    """A Solana role is Jay's even when the 3-month rule hides it, so Hugo
+    doesn't get it either."""
     _mark_upgraded(tmp_path)
     jobs = _rust_jobs(2)
     jobs[0]["posted_at"] = "2024-01-10"
@@ -264,6 +276,16 @@ def test_old_roles_hidden_for_jay_but_still_reach_hugo(web, tmp_path, monkeypatc
     jay = (tmp_path / "jobs_digest.txt").read_text()
     hugo = (tmp_path / "jobs_digest_hugo.txt").read_text()
     assert "Rust Engineer 0" not in jay and "Rust Engineer 1" in jay
-    assert "Rust Engineer 0" in hugo and "Rust Engineer 1" in hugo
+    assert "Rust Engineer 0" not in hugo and "Rust Engineer 1" not in hugo
     seen = json.loads((tmp_path / "seen_jobs.json").read_text())
     assert w.make_seen_id("Rust Engineer 0", "Helius", "") in seen
+
+
+def test_rust_role_with_no_solana_goes_to_hugo_not_jay(web, tmp_path, monkeypatch):
+    _mark_upgraded(tmp_path)
+    jobs = _rust_jobs(2)
+    _serve_rust(web, jobs, text="Rust services for our blockchain.")
+    _run(tmp_path, monkeypatch, jobs)
+    assert "No new jobs" in (tmp_path / "jobs_digest.txt").read_text()
+    hugo = (tmp_path / "jobs_digest_hugo.txt").read_text()
+    assert "Rust Engineer 0" in hugo and "Rust Engineer 1" in hugo

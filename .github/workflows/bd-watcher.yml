@@ -89,6 +89,18 @@ jobs:
           PLEXUS_CLIENTS:   ${{ secrets.PLEXUS_CLIENTS }}
         run: python bd-watcher/watch.py
 
+      - name: Fill the Patch column
+        # Jay or Hugo for each company on the Targets and Clients tabs (Jay,
+        # 17 Dec 2026). Only blank cells, and automatic "check" cells once a
+        # week. A Patch Jay typed is never changed. Runs after the watcher so
+        # the morning alerts aren't held up. Writes the Sheet on a test run
+        # too, like the finder. Prints counts only.
+        continue-on-error: true
+        timeout-minutes: 40
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: python bd-watcher/fill_patch.py
+
       - name: Email Jay a copy
         # One email with this run's Telegram messages. Skipped until the
         # three Gmail secrets are set. Prints counts only.

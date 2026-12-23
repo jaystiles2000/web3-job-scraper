@@ -20,7 +20,7 @@ The pause ended on 21 Dec. Standing rules:
 Jay's 22 Dec fixes, in this order:
 
 1. **PR A (his items 1 to 5): built.** The company comes from the job, pages that aren't jobs are skipped, the Blocked tab, one copy per role, and the finder's wording. The rules are in the sections below.
-2. **PR B (his items 6 to 8): the Patch split**, agreed on 17 Dec and partly built (the work is stashed on the branch). It replaces the 17 Dec idea of a Rust-only section at the bottom of Jay's digest.
+2. **PR B (his items 6 to 8): the Patch split**, agreed on 17 Dec. Built on the branch (22 Dec), not merged yet. It replaces the 17 Dec idea of a Rust-only section at the bottom of Jay's digest. The rules are in "Rules for Jay's job feed" and "Hugo's job feed" below.
    - **Patch column** on the Targets and Clients tabs, Jay or Hugo. Jay if the company has a board on jobs.solana.com, a Solana program, or Solana, SVM or Anchor in its recent ads, otherwise Hugo. "check" with a note in Evidence when unsure. A value Jay types always wins.
    - **January plan:** Jay pastes his list into a "Plan" tab (company, also known as, website, Patch). Each one goes on the Targets tab with that Patch, or has its Patch set on the Clients tab if it's already a client. Never commit the list.
    - **Jay's feed:** a role comes to him if (a) the title or ad mentions Solana, SVM or Anchor (the framework), at any company, or (b) the company's Patch is Jay, or (c) the company is on jobs.solana.com and isn't marked Hugo. Engineering roles first, everything else at the bottom under "Other roles at Solana companies". Tags, struggling flags and send-once stay.
@@ -30,6 +30,15 @@ Jay's 22 Dec fixes, in this order:
    - **Nomic Foundation** shows "CLIENT (check)" in Hugo's feed until Jay adds "Nomic Foundation" as its own row on the Clients tab.
    - **Watcher:** only Patch = Jay companies. No watcher for Hugo yet.
    - **Before merging:** a dry run against the 16 Dec backlog that says how many roles stay with Jay, move to Hugo and drop, and lists every company marked Jay or "check" for him to review.
+   - **Decided while building (22 Dec):**
+     - A blank Patch cell is watched until the fill step writes one.
+     - **Check rows are watched too, for Solana roles only** (22 Dec). The first fill marked 137 of 250 Targets rows "check", mostly because none of their ads could be read. Leaving them out would have cut the watcher from 209 companies to about 91. A check or blank row only alerts on roles whose ad mentions Solana, SVM or Anchor, so nothing of Hugo's reaches Jay. Only Hugo rows aren't watched. Confirm this with Jay.
+     - The fill step runs after the watcher on every watcher run, test runs included (like the finder, it writes the Sheet). It only fills blank cells, and an automatic "check" is looked at again after a week. Its log prints counts only.
+     - The watcher follows the feed's rule, so every new role at a Patch = Jay company alerts, not only Solana or Rust ones. Confirm this with Jay after the first week.
+     - The catch-up waits for a day the Sheet can be read, so it isn't wasted on a day the Patch column is unknown.
+     - The feed version went to 3, so on the first run a big batch for Jay or Hugo goes as one file (the existing backlog step).
+     - Hugo's catch-up: on that first run, roles Jay was sent under the old rule that Hugo never had get their ad read once (up to 400) and go to Hugo if it mentions Rust, not Solana, at a crypto company.
+     - The replay is the feed's test run started by hand with "with_sheet" ticked. It reads the Sheet, never writes it, prints counts only and uploads nothing. The review list (every company marked Jay or check, check rows first) goes to the Test run tab on a watcher test run.
 
 Then, in this order:
 
@@ -52,6 +61,7 @@ Then, in this order:
 | `bd-watcher/` | Finds each target company's careers page (`discovery.py`), then checks it twice a day and alerts on new roles that match Jay's rule (`watch.py`, `readers.py`). Run by `.github/workflows/bd-watcher.yml`. How it works: `bd-watcher/README.md`. |
 | `send_telegram.py`, `send_email.py` | Send the feed's digests to Telegram. Everything that reaches Jay's own chats (never Hugo's) is also copied, and the last step of each workflow emails the copies to Jay. |
 | `run_guard.py` | Makes the feed run once a day: the 06:43 morning run, or the late backup schedule if the morning run failed (see "Morning email"). |
+| `patches.py`, `bd-watcher/fill_patch.py` | The Patch column (Jay or Hugo) and the Plan tab. The fill step runs after the watcher and only fills blank cells. |
 | `sheet.py`, `company_names.py` | The Google Sheet (Targets, Clients, Blocked, Watcher memory, Test run and About tabs) and how company names are matched. |
 | `.github/workflows/scraper-dry-run.yml` | Runs on every push to a branch: offline tests, a dry run of the feed and the board audit. Sends and saves nothing. |
 | `tests/` | Offline tests. Made-up company names only. |
@@ -91,30 +101,42 @@ Newer, still open (16 Dec 2026):
 
 ## Rules for Jay's job feed (profile `jay`)
 
-Show a role if its title **or full description**:
+**The Patch split** (Jay, 17 and 22 Dec 2026): "I keep Solana, Hugo gets non-Solana Rust." Every company on the Targets and Clients tabs has a Patch: Jay, Hugo or check (see "Current work"). A role comes to Jay by one of three routes:
 
-- mentions **Solana**, and the company or role is crypto, web3, blockchain or digital assets, **or**
-- mentions **Rust** as a whole word (so "trust" doesn't count), and the company or role is crypto, web3, blockchain or digital assets.
+- **(a)** its title **or full description** mentions **Solana**, **SVM** (not in a machine learning sentence, where it means a support vector machine) or **Anchor** (the framework), and the company or role is crypto, web3, blockchain or digital assets, **or**
+- **(b)** its company's Patch is **Jay**, **or**
+- **(c)** its company has roles on **jobs.solana.com** today and isn't marked Hugo.
+
+A role that only mentions **Rust** goes to Hugo, unless (b) or (c) brings it to Jay. On a day the Sheet can't be read the Patch is unknown, only (a) and (c) apply, and Jay's digest says so.
 
 Further rules:
 
-- **Any role type counts:** engineering, CTO, marketing, ops, legal and so on.
+- **Any role type counts:** engineering, CTO, marketing, ops, legal and so on. Under (b) and (c) no ad needs to mention anything.
+- **Engineering roles first.** Everything else goes at the bottom under "Other roles at Solana companies". Only the section headings change, so the Patch app still reads `jobs_digest.txt`.
 - **Read the full description for every source.** Follow aggregator and Getro links through to the original ad (usually on the company's ATS) and fetch the description from there. Fill in missing company names from the original ad.
 - **De-duplicate** by company plus normalised title, then join copies that point to the same original ad (see "One role, once").
 - **Tag every role** as one of:
   - **CLIENT**: a Plexus client. Still shown.
   - **TARGET**: on the target list.
   - **NEW**: on neither list.
-- **Hide roles posted more than 3 months (90 days) ago.** Use the earliest posting date of any copy. Roles with no known date are shown. A hidden role is remembered as seen, so it is never sent later. (Jay, 15 Dec 2026.)
+- **Hide roles posted more than 3 months (90 days) ago**, for route (a) only. Use the earliest posting date of any copy. Roles with no known date are shown. A hidden role is remembered as seen, so it is never sent later. (Jay, 15 Dec 2026.)
+- **No 3-month limit at Jay's Solana companies** (Jay, 22 Dec 2026): roles that come by (b) or (c) show "open since Apr 2024 (32 months)" instead.
+- **One catch-up attachment, sent once** (`jay_catch_up.txt`): every role still open at Jay's Solana companies, open over 3 months, that he wasn't sent in the last four weeks. "Sent" means seen in the last four weeks while under 3 months old (or before the 3-month rule began on 15 Dec). `feed_state.json` records that it went. On that first run, roles at his Solana companies that were turned down before are looked at again.
 - **Send each role once.** After that, only new roles, daily.
 - **Flag "struggling to hire"** on roles open 2 to 3 months, and on reposts. A repost (the company takes the ad down and posts it again 2+ weeks later) is the one case where a role is sent again, once, flagged as reposted, even if it was first posted more than 3 months ago.
-- **Overlap with Hugo's Rust feed is expected and fine.** Don't change the `hugo` or `jay_personal` profiles unless Jay asks. The 3-month rule is for Jay's feed only.
+- Don't change the `jay_personal` profile unless Jay asks. The 3-month rule is for Jay's feed only.
+
+## Hugo's job feed (profile `hugo`, Jay, 17 and 22 Dec 2026)
+
+- **His Rust rule** (Rust as a whole word in the title, or in the ad on a company job board), **plus** Rust roles Jay's feed found by reading the full ad, **minus** every role that is Jay's: a role Jay's feed took this run, one Jay was sent since the split began (`patch_split_from` in `feed_state.json`), one at a company that is Jay's by (b) or (c), and one whose title or ad already read mentions Solana, SVM or Anchor.
+- **Engineering roles first**, the rest under "Other roles".
+- **Tags in his Telegram only**: CLIENT, PAST CLIENT and TARGET, with Jay's own clients shown as JAY'S CLIENT, and no NEW tag. His chat is never copied to email, and the committed digests carry no tags.
 
 **Anchor** only counts as the Solana framework. That means phrases like "Anchor framework", `anchor-lang`, "Rust/Anchor", "Anchor (Solana)", or "Anchor" in the same sentence as Solana or Rust. Never match company names (Anchorage Digital, Anchor Co-Living, Anchor Protocol) or ordinary English ("anchor the team").
 
 ### Test cases (from Jay's Telegram digest, 25 Nov to 13 Dec 2026)
 
-These predate the 3-month rule. A "must stay" role posted more than 3 months ago is now hidden, and the dry-run report says so.
+These predate the 3-month rule and the Patch split. A "must stay" role posted more than 3 months ago is now hidden, unless its company is one of Jay's (route b or c), and the dry-run report says so. Since the split, a "keep only if" role at one of Jay's Solana companies stays whatever its ad says, and one elsewhere stays only if the ad mentions Solana, SVM or Anchor (Rust alone goes to Hugo).
 
 **Must disappear:**
 - Every role from Ashby `render`: Paid Media Manager, Software Engineer Cloud Infrastructure, Technical Recruiter, Software Engineer Build Performance, Staff Product Analyst, Senior Brand Designer, Senior Director of Engineering Runtime.
@@ -174,10 +196,11 @@ Never exclude anyone automatically.
 
 **Which clients the BD watcher watches** (Jay, 15 Dec 2026):
 
-- Every current client, Jay's own and colleagues', plus lapsed clients (they count as targets) and the clients that were on the old watcher list.
+- Every current client, Jay's own and colleagues', plus lapsed clients (they count as targets) and the clients that were on the old watcher list. Since the Patch split, rows whose Patch is Hugo aren't watched, and the finder's "watched in all" leaves them out. Jay, check and blank rows are watched.
 - Past clients are not all watched. A past client joins the watch list automatically the first time one of its roles reaches Jay's Solana/Rust feed.
 - Clients sit on the Sheet's Targets tab with a client Source, so they never get a TARGET tag in the feed.
-- The watcher checks every new role with the same Solana or Rust rule as Jay's feed, reading the full ad, so big clients only alert on roles that match. Each alert carries its CLIENT, MY CLIENT, PAST CLIENT or TARGET tag.
+- The watcher checks every new role with the same rule as Jay's feed. Since the Patch split that means every new role at a Patch = Jay company, and at a row whose Patch is check or blank only roles whose ad mentions Solana, SVM or Anchor. Each alert carries its CLIENT, MY CLIENT, PAST CLIENT or TARGET tag, with "(check)" when only the loose name matched.
+- Only a PAST CLIENT tag from the exact name adds a company to the watch list automatically.
 - An ad the watcher can't read is tried on three runs. After that, a role at a MY CLIENT, PAST CLIENT or TARGET company is sent once, marked "Couldn't read the ad, check by hand", with its title and link. A CLIENT (colleague's) role is dropped.
 
 **Job boards as a careers source** (Jay, 15 and 16 Dec 2026):

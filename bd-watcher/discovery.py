@@ -43,6 +43,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent))
 
 import web3_job_scraper as w  # noqa: E402
+import patches  # noqa: E402
 from company_names import exact_company_key, normalise_company  # noqa: E402
 from sheet import REJECTED_COL, SUGGESTED_COL  # noqa: E402
 
@@ -788,8 +789,9 @@ def _from_board(row: dict, c: BoardCompany, confidence: str, today: str, jobs=No
 
 NEWLY_WATCHED = "newly watched this run"
 WATCHED_IN_ALL = "watched in all"
+PATCH_NOT_JAY = "with a careers page but marked Hugo, so not watched"
 # Counts that aren't news on their own, so they never send a summary.
-NOT_NEWS = ("left for next run", "job boards unreadable", WATCHED_IN_ALL)
+NOT_NEWS = ("left for next run", "job boards unreadable", WATCHED_IN_ALL, PATCH_NOT_JAY)
 LISTED_TWICE = "listed twice"
 TWICE_NOTE = "Listed twice on this tab. The finder uses the first row, so please delete this one"
 
@@ -1146,8 +1148,13 @@ def run(sheet, today: str | None = None, per_run: int = PER_RUN) -> tuple[dict, 
     if WATCHING in counts:
         counts = {NEWLY_WATCHED: counts.pop(WATCHING), **counts}
     counts["left for next run"] = left
-    counts[WATCHED_IN_ALL] = sum(1 for r in first_of_each(sheet.targets().records())[0]
-                                 if (r.get("Status") or "").strip().lower() == WATCHING)
+    # The watcher reads every row whose Patch isn't Hugo.
+    watching = [r for r in first_of_each(sheet.targets().records())[0]
+                if (r.get("Status") or "").strip().lower() == WATCHING]
+    counts[WATCHED_IN_ALL] = sum(1 for r in watching if patches.normal(r.get(patches.COLUMN, "")) != patches.HUGO)
+    others = len(watching) - counts[WATCHED_IN_ALL]
+    if others:
+        counts[PATCH_NOT_JAY] = others
     return counts, named
 
 

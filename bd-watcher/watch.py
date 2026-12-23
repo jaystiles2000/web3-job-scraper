@@ -37,6 +37,7 @@ sys.path.insert(0, str(HERE.parent))
 sys.path.insert(0, str(HERE))
 
 import discovery as d  # noqa: E402
+import patches  # noqa: E402
 import readers as r  # noqa: E402
 import send_telegram as st  # noqa: E402
 import web3_job_scraper as w  # noqa: E402
@@ -241,9 +242,22 @@ def drop_page(sheet, row: dict, company: str, why: str, today: str) -> None:
 
 
 def watchable(row: dict) -> bool:
+    """Watched rows: a careers page found, and the Patch isn't Hugo (Jay, 17
+    Dec 2026: no watcher for Hugo yet). A Jay row alerts on every new role.
+    A blank or check row alerts only on roles whose ad mentions Solana, SVM
+    or Anchor, so nothing of Hugo's is sent and no company drops off the
+    list while Jay reviews the column (22 Dec: the first fill marked over
+    half the Targets rows check, mostly because no ads could be read)."""
     return ((row.get("Status") or "").strip().lower() == d.WATCHING
             and (row.get("Confidence") or "").strip().lower() in WATCHABLE
-            and bool((row.get("Careers URL") or "").strip()))
+            and bool((row.get("Careers URL") or "").strip())
+            and patches.normal(row.get(patches.COLUMN, "")) != patches.HUGO)
+
+
+def not_watched_for_patch(row: dict) -> bool:
+    """A row the watcher would read if its Patch weren't Hugo."""
+    return (patches.normal(row.get(patches.COLUMN, "")) == patches.HUGO
+            and watchable({**row, patches.COLUMN: patches.JAY}))
 
 
 # ---------------------------------------------------------------------------
@@ -274,7 +288,7 @@ def format_digest(items: list[tuple[str, dict]], prefix: str, today: str, tagger
         unread = f"\n⚠️ {CHECK_BY_HAND}" if job.get("_unread") else ""
         unread += f"\n⚠️ {NAME_ONLY}" if job.get("_name_only") else ""
         lines.append(f"{html.escape(company)}: {html.escape(job['title'])}\n"
-                     f"🏷 {html.escape(tagger.tag_for(company))}{unread}\n{html.escape(job['url'])}")
+                     f"🏷 {html.escape(tagger.label(company))}{unread}\n{html.escape(job['url'])}")
     return "\n\n".join(lines)
 
 
@@ -317,7 +331,11 @@ def run(sheet, config: dict, today: str, weekend: bool, dry: bool, tagger=None) 
     """One watcher run. Returns (counts for the log, messages for Jay)."""
     tagger = tagger or st.Tagger()
     blocks = w.BLOCKLIST = _load_blocks(sheet)       # jay_evaluate checks it too
-    rows = [row for row in sheet.targets().records()
+    # Jay's feed rule needs the Patch column: every role at a Patch = Jay
+    # company is his, the rest only when the ad mentions Solana, SVM or Anchor.
+    w.PATCHES = w.load_patches(sheet)
+    records = sheet.targets().records()
+    rows = [row for row in records
             if watchable(row) and not blocks.blocks_company(row.get("Company", ""))]
     memory = Memory(sheet.memory().records())
     lanes = config.get("lanes") or {}
@@ -326,6 +344,7 @@ def run(sheet, config: dict, today: str, weekend: bool, dry: bool, tagger=None) 
 
     already_sent = feed_sent()
     counts: Counter = Counter(companies=len(rows))
+    counts["not watched (Patch is Hugo)"] = sum(not_watched_for_patch(row) for row in records)
     new_by_company: dict[str, list[dict]] = {}
     blocked: list[str] = []
     gone_confirmed: list[str] = []
@@ -454,7 +473,7 @@ def run(sheet, config: dict, today: str, weekend: bool, dry: bool, tagger=None) 
         if hero is None or cooling or weekend:
             digest += [(company, j) for j in jobs]
             continue
-        messages.append(format_instant(company, tagger.tag_for(company), hero, hero["_lane"],
+        messages.append(format_instant(company, tagger.label(company), hero, hero["_lane"],
                                        angle_for(hero["_lane"], hero["title"], config.get("angles") or {}),
                                        config.get("prefix_instant", "BD TRIGGER"), len(jobs) - 1))
         counts["instant alerts"] += 1

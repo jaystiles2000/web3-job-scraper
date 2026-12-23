@@ -245,8 +245,10 @@ def test_closed_client_is_tagged_past_never_watched_and_never_added_back():
     assert rows["Nova"]["Status"] == "" and rows["Kite"]["Status"] == ""
     assert counts["Targets rows switched off (closed clients)"] == 1
     # The dropdown offers closed.
-    rule = book.batch_updates[-1]["requests"][0]["setDataValidation"]["rule"]
-    assert "closed" in [v["userEnteredValue"] for v in rule["condition"]["values"]]
+    offered = [[v["userEnteredValue"] for v in u["requests"][0]["setDataValidation"]["rule"]["condition"]["values"]]
+               for u in book.batch_updates if "setDataValidation" in u["requests"][0]]
+    assert any("closed" in values for values in offered)
+    assert ["Jay", "Hugo", "check"] in offered        # and the Patch column has its own
     # Tagged PAST CLIENT in the feed, from the Sheet or from a backup line.
     assert "Bolt, closed" in s.client_lines()
     tagger = st.Tagger("\n".join(s.client_lines()), "Kite")

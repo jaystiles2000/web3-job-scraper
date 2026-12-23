@@ -16,6 +16,7 @@ import re
 import sys
 import time
 import argparse
+from collections import Counter
 from datetime import datetime, timezone
 from pathlib import Path
 from urllib.parse import urlparse, urlunparse, parse_qs, urlencode, urljoin
@@ -3327,7 +3328,7 @@ def _deep_haystack(job: dict) -> str:
 
 from company_names import exact_company_key, normalise_company
 
-JAY_FEED_VERSION = 2
+JAY_FEED_VERSION = 3   # 3: the Patch split (22 Dec 2026). Big first batches go as one file
 
 # Boards that only list crypto roles (on top of PURE_CRYPTO_SOURCES, which
 # Hugo's feed also uses and is left alone). A role on one of these has
@@ -3416,6 +3417,157 @@ def jay_keyword_hits(text: str) -> set[str]:
                 hits.add("anchor")
                 break
     return hits
+
+
+# Jay, 17 Dec 2026: "SVM" on its own counts too (the Solana Virtual
+# Machine), except in a sentence about machine learning, where SVM is a
+# support vector machine.
+JAY_SVM_RE = re.compile(r"\bsvms?\b", re.IGNORECASE)
+_ML_SVM_RE = re.compile(r"support[\s-]vector|machine[\s-]learning|random[\s-]forests?|xgboost|scikit"
+                        r"|regression|classifiers?|neural|k-?means|\bml\b", re.IGNORECASE)
+JAY_SOLANA_WORDS = {"solana", "svm", "anchor"}
+
+
+def jay_solana_hits(text: str) -> set[str]:
+    """Which of solana / svm / anchor (the framework) a piece of text
+    mentions. This is Jay's rule (a) from 17 Dec: a role that mentions one
+    of them comes to Jay, whatever the company. Rust alone doesn't count."""
+    text = _strip_places(text or "")
+    hits = jay_keyword_hits(text) & JAY_SOLANA_WORDS
+    if "svm" not in hits and JAY_SVM_RE.search(text):
+        for sentence in _SENTENCE_SPLIT_RE.split(text):
+            if JAY_SVM_RE.search(sentence) and not _ML_SVM_RE.search(sentence):
+                hits.add("svm")
+                break
+    return hits
+
+
+# ---------------------------------------------------------------------------
+# The Patch split (Jay, 17 and 22 Dec 2026): "I keep Solana, Hugo gets
+# non-Solana Rust." A role comes to Jay by one of three routes:
+#   a  its title or ad mentions Solana, SVM or Anchor (the framework)
+#   b  its company's Patch (Sheet, Targets or Clients tab) is Jay
+#   c  its company is on jobs.solana.com and isn't marked Hugo
+# Routes b and c have no 3-month limit (old roles show "open since").
+# ---------------------------------------------------------------------------
+
+import patches  # noqa: E402
+
+PATCHES = None                    # patches.Lookup from the Sheet, None when it can't be read
+SOLANA_BOARD_KEYS: set = set()    # companies with roles on jobs.solana.com today (exact keys)
+JAY_TAKEN: set = set()            # _jid of every copy of a role that went to Jay this run
+JAY_NOT_JAYS: set = set()         # _jid of copies Jay's feed read and turned down this run
+JAY_RUST_FOR_HUGO: set = set()    # _jid of crypto roles Jay's reading found Rust (not Solana) in
+JAY_COMPANY_ROUTES = ("b", "c")
+PATCH_SPLIT_FROM = ""             # first day of the split: Jay's earlier roles were picked by the old rule
+JAY_AGE_RULE_FROM = "2026-12-15"  # the 3-month rule started: older roles seen after this were hidden, not sent
+JAY_CATCH_UP_DAYS = 28            # the catch-up leaves out roles Jay was sent in the last four weeks
+HUGO_CATCH_UP_READS = 400         # ads read once for Hugo's catch-up of the Rust roles only Jay had
+
+
+def patches_words() -> set[str]:
+    return set(JAY_SOLANA_WORDS)
+
+
+def company_patch(company: str) -> str:
+    """Jay, Hugo, check or "" (not on the Sheet, or the Sheet unreadable)."""
+    return PATCHES.get(company) if PATCHES is not None and company else ""
+
+
+def on_solana_board(job: dict) -> bool:
+    return job.get("source") == "SolanaJobs" or exact_company_key(job.get("company", "")) in SOLANA_BOARD_KEYS
+
+
+def jay_company_route(job: dict) -> str:
+    """b when the company's Patch is Jay, c when it is on jobs.solana.com
+    and not marked Hugo, else ""."""
+    patch = company_patch(job.get("company", ""))
+    if patch == patches.JAY:
+        return "b"
+    if patch != patches.HUGO and on_solana_board(job):
+        return "c"
+    return ""
+
+
+def routes_to_jay(job: dict, jay_seen: dict | None = None) -> bool:
+    """True when a role is Jay's under the Patch split, so it stays out of
+    Hugo's feed. Uses what Jay's feed decided this run, then Jay's record
+    (roles sent since the split began), then the company and the words in
+    the title and any ad already read."""
+    jid = job["_jid"]
+    if jid in JAY_TAKEN:
+        return True
+    if jid in JAY_NOT_JAYS:
+        return False
+    if jay_seen:
+        dates = [jay_seen[i] for i in (jid, *(job.get("_alt_jids") or ())) if i in jay_seen]
+        if dates and PATCH_SPLIT_FROM and min(dates) >= PATCH_SPLIT_FROM:
+            return True
+    if jay_company_route(job):
+        return True
+    text = " ".join([job.get("title", ""), job.get("_description", ""),
+                     _JAY_DESC_CACHE.get(job.get("url", ""), ("", {}))[0]])
+    return bool(jay_solana_hits(text))
+
+
+def load_patches(book):
+    """The Patch column from the Sheet, or None when it can't be read. Never raises."""
+    if book is None:
+        return None
+    try:
+        return patches.lookup_from_sheet(book)
+    except Exception as e:  # noqa: BLE001
+        print(f"  Patch column unreadable ({type(e).__name__})", file=sys.stderr)
+        return None
+
+
+def jay_seen_before_split(job: dict, jay_seen: dict) -> bool:
+    """True when Jay was sent (or shown) this role under the old rule."""
+    dates = [jay_seen[i] for i in (job["_jid"], *(job.get("_alt_jids") or ())) if i in jay_seen]
+    return bool(dates) and (not PATCH_SPLIT_FROM or min(dates) < PATCH_SPLIT_FROM)
+
+
+def rust_in_full_ad(job: dict) -> bool:
+    """Hugo's catch-up: read the full ad (as Jay's feed does) of a role only
+    Jay had, and keep it when it mentions Rust, not Solana, at a crypto company."""
+    desc, _ = _resolve_full_description(job)
+    text = f"{job.get('title', '')} {desc}"
+    return ("rust" in jay_keyword_hits(text) and not jay_solana_hits(text)
+            and _jay_has_context(job, text))
+
+
+_ENGINEERING_RE = re.compile(
+    r"\b(?:engineer\w*|developer|dev|devops|devsecops|sre|site reliability|architect|programmer|"
+    r"smart[\s-]contracts?|solidity|rust|back[\s-]?end|front[\s-]?end|full[\s-]?stack|software|firmware|"
+    r"cto|chief technology|tech(?:nical)? lead|research(?:er)?s? engineer|"
+    r"(?:security|protocol|cryptography|zk|blockchain) research(?:er)?|cryptographer|"
+    r"data scien\w*|machine learning|qa)\b", re.IGNORECASE)
+_NOT_ENGINEERING_RE = re.compile(
+    r"\b(?:recruit\w*|talent|sourcer|developer relations|developer advocate|devrel|developer marketing|"
+    r"community|evangelist|account executive|sales|business development|"
+    r"product (?:manager|lead|owner|director|marketing|designer)|head of product|designer)\b", re.IGNORECASE)
+
+
+def is_engineering_role(title: str) -> bool:
+    """Engineering roles go first in Jay's and Hugo's digests: engineers,
+    developers, DevOps and SRE, architects, smart contracts, security
+    research, data and ML engineering, CTO. Recruiters, DevRel and sales
+    engineers don't count."""
+    title = title or ""
+    return bool(_ENGINEERING_RE.search(title)) and not _NOT_ENGINEERING_RE.search(title)
+
+
+OTHER_ROLES_LABEL = {"jay": "Other roles at Solana companies", "hugo": "Other roles"}
+
+
+def engineering_first(jobs: list[dict]) -> tuple[list[dict], list[dict]]:
+    eng = [j for j in jobs if is_engineering_role(j.get("title", ""))]
+    return eng, [j for j in jobs if not is_engineering_role(j.get("title", ""))]
+
+
+def jay_route(job: dict, text: str = "") -> str:
+    """Which route brings a role to Jay ("a", "b" or "c"), or ""."""
+    return jay_company_route(job) or ("a" if jay_solana_hits(f"{job.get('title', '')} {text}") else "")
 
 
 def _jay_crypto_company(job: dict) -> bool:
@@ -3865,19 +4017,21 @@ _GARBLED_TITLE_RE = re.compile(r"#\d{2,4}[A-Za-z]")
 
 
 def jay_evaluate(job: dict, original: dict | None = None):
-    """Decide whether a job belongs in Jay's feed.
+    """Decide whether a job belongs in Jay's feed (the Patch split, see
+    jay_route above).
 
     Returns (decision, reason). decision is True, False, or None when we
     couldn't decide yet (ad unreadable or read budget used up), in which
     case the job is simply looked at again next run. Updates `job` in place
-    with the company (if it was missing), posting date and flags."""
+    with the company (if it was missing), posting date, route and flags."""
     title = job.get("title", "") or ""
-    title_hits = jay_keyword_hits(title)
+    route = jay_route(job)
     # Copies that point at a company ATS ad are always checked there, so
     # stale listings (closed on the company's own board) drop out.
     links_to_ats = bool(_ats_match(job.get("apply_url", ""))) and not _ats_match(job.get("url", ""))
-    need_text = (not title_hits or not job.get("company") or links_to_ats
-                 or not _jay_has_context(job, title))
+    company_route = route in JAY_COMPANY_ROUTES
+    need_text = (not job.get("company") or links_to_ats
+                 or (not company_route and (route != "a" or not _jay_has_context(job, title))))
     desc, info = ("", {})
     if need_text:
         desc, info = _resolve_full_description(job, original)
@@ -3894,8 +4048,11 @@ def jay_evaluate(job: dict, original: dict | None = None):
         garbled = len(title) > JAY_GARBLED_TITLE_LEN or _GARBLED_TITLE_RE.match(title)
         if garbled and 3 <= len(ad_title) <= JAY_GARBLED_TITLE_LEN:
             job["title"] = ad_title
+            title = ad_title
         job["_desc_read"] = bool(desc)
         job["_unreadable_for_good"] = bool(info.get("hidden") or info.get("blocked"))
+        route = jay_route(job, desc)          # the company may have been filled in from the ad
+        company_route = route in JAY_COMPANY_ROUTES
     if info.get("closed"):
         job["_unreadable_for_good"] = True
         return False, "closed on the company's own careers board"
@@ -3903,25 +4060,33 @@ def jay_evaluate(job: dict, original: dict | None = None):
     if blocked:
         job["_unreadable_for_good"] = True        # never worth reading again
         return False, f"on the Blocked tab ({blocked})"
-    hits = title_hits | jay_keyword_hits(desc)
+    hits = jay_keyword_hits(title) | jay_keyword_hits(desc) | jay_solana_hits(f"{title} {desc}")
     job["_jay_hits"] = sorted(hits)
+    job["_jay_route"] = route
+    if company_route:
+        return True, ("its company's Patch is Jay" if route == "b"
+                      else "its company is on jobs.solana.com and not marked Hugo")
     unread = need_text and not desc
-    if not hits:
+    if route != "a":
         if unread and info.get("over_budget"):
             return None, "read budget used up"
         if unread and job.get("_unreadable_for_good"):
-            return False, "ad hidden (sign-in wall or bot check), no Solana or Rust in title"
+            return False, "ad hidden (sign-in wall or bot check), no Solana in title"
         if unread:
             return None, "ad could not be read"
-        return False, "no Solana or Rust in title or ad"
+        if "rust" in hits:
+            if _jay_has_context(job, f"{title} {desc}"):
+                job["_rust_for_hugo"] = True
+            return False, "mentions Rust but not Solana, at a company that isn't Jay's (Hugo's feed)"
+        return False, "no Solana in title or ad"
     if not _jay_has_context(job, f"{title} {desc}"):
-        if unread and job.get("_unreadable_for_good") and title_hits:
+        if unread and job.get("_unreadable_for_good"):
             job["_check_by_hand"] = True
             return True, "title match, ad hidden so crypto not confirmed"
         if unread:
             return None, "ad could not be read"
         return False, "mentions " + "/".join(sorted(hits)) + " but nothing crypto"
-    return True, "mentions " + "/".join(sorted(hits))
+    return True, "mentions " + "/".join(sorted(hits & patches_words()))
 
 
 def _matches_jay(job: dict) -> bool:
@@ -4014,16 +4179,23 @@ def dedupe_jay_jobs(jobs: list[dict]) -> list[dict]:
     out: list[dict] = []
     for members in merge_same_ad(list(groups.values())):
         members.sort(key=_copy_rank)
-        keep = dict(members[0])
-        others = members[1:]
+        # A copy whose ad couldn't be read yet ("_pending") joins a role
+        # another copy qualified, but never makes a role on its own.
+        decided = [m for m in members if not m.get("_pending")]
+        if not decided:
+            continue
+        keep = dict(decided[0])
+        others = [m for m in members if m is not decided[0]]
         if not keep.get("company"):
             keep["company"] = next((m["company"] for m in others if m.get("company")), "")
         keep["also_on"] = sorted({_where(m) for m in others} - {_where(keep)})
         dates = [m.get("posted_at") for m in members if m.get("posted_at")]
         if dates:
             keep["posted_at"] = min(dates)
-        keep["_repost"] = any(m.get("_repost") for m in members)
-        keep["_check_by_hand"] = all(m.get("_check_by_hand") for m in members)
+        keep["_repost"] = any(m.get("_repost") for m in decided)
+        keep["_check_by_hand"] = all(m.get("_check_by_hand") for m in decided)
+        keep["_jay_route"] = next((m["_jay_route"] for m in decided if m.get("_jay_route") in JAY_COMPANY_ROUTES),
+                                  keep.get("_jay_route", ""))
         keep["_member_ids"] = sorted({i for m in members for i in _jay_ids(m)})
         keep["_members"] = members
         out.append(keep)
@@ -4164,7 +4336,7 @@ def tidy_jay_job(job: dict) -> None:
 
 def jay_select(all_jobs: list[dict], seen: dict, checked: dict, history: dict,
                today_iso: str, ignore_state: bool = False, report: list | None = None,
-               watcher_sent: set | None = None) -> list[dict]:
+               watcher_sent: set | None = None, catch_up: list | None = None) -> list[dict]:
     """Pick Jay's new roles for this run.
 
     seen     : Jay's seen_jobs.json (role ids already sent)
@@ -4172,8 +4344,13 @@ def jay_select(all_jobs: list[dict], seen: dict, checked: dict, history: dict,
                and not added to seen_jobs.json (it is public)
     checked  : ids of ads already read and rejected, with the date read
     history  : role id -> {"first_seen", "ats"} used to spot reposts
-    ignore_state=True looks at every job as if new (used by the dry run)."""
+    ignore_state=True looks at every job as if new (used by the dry run).
+    catch_up : given once, on the first run of the Patch split. It collects
+               every role at Jay's Solana companies (routes b and c) open over
+               3 months that he wasn't sent in the last four weeks, for one
+               attachment. Those roles aren't in the list returned."""
     matched: list[dict] = []
+    pending: list[dict] = []        # ads not read yet: they only join a role another copy qualified
     for job in jay_read_order(all_jobs):
         jid = job["_jid"]
         copy = dict(job)
@@ -4186,16 +4363,27 @@ def jay_select(all_jobs: list[dict], seen: dict, checked: dict, history: dict,
                 if ats and rec and rec.get("ats") and rec["ats"] != ats \
                         and _days_between(rec.get("first_seen", today_iso), today_iso) >= JAY_REPOST_MIN_DAYS:
                     copy["_repost"] = True
+                elif catch_up is not None and jay_company_route(copy):
+                    pass        # looked at again for the catch-up (no ad read needed)
                 else:
                     if ats and jid not in history:
                         history[jid] = {"first_seen": seen[jid], "ats": ats}
                     continue
-            elif jid in checked and _days_between(checked[jid], today_iso) < JAY_CHECKED_TTL_DAYS:
+            elif jid in checked and _days_between(checked[jid], today_iso) < JAY_CHECKED_TTL_DAYS \
+                    and not (catch_up is not None and jay_company_route(copy)):
+                # Turned down before. On the first run of the split, roles at
+                # Jay's Solana companies are looked at again under the new rule.
                 continue
         decision, reason = jay_evaluate(copy, job)
         if report is not None:
             report.append((decision, reason, copy))
+        if decision is False:
+            JAY_NOT_JAYS.add(job["_jid"])
+        if copy.get("_rust_for_hugo"):
+            JAY_RUST_FOR_HUGO.add(job["_jid"])
         if decision is None:
+            copy["_pending"] = True
+            pending.append(copy)
             continue
         if decision is False:
             # Remember the rejection only if we actually read the ad (or the
@@ -4206,8 +4394,21 @@ def jay_select(all_jobs: list[dict], seen: dict, checked: dict, history: dict,
         matched.append(copy)
 
     selected: list[dict] = []
-    for role in dedupe_jay_jobs(matched):
+    for role in dedupe_jay_jobs(matched + pending):
         ids = role["_member_ids"]
+        JAY_TAKEN.update(m["_jid"] for m in role.get("_members", []) if m.get("_jid"))
+        company_route = role.get("_jay_route") in JAY_COMPANY_ROUTES
+        old = role_age_days(role, today_iso) > JAY_MAX_AGE_DAYS and not role.get("_repost")
+        if catch_up is not None and company_route and old:
+            recent = not ignore_state and (_sent_recently(role, seen, today_iso)
+                                           or bool(watcher_sent and any(i in watcher_sent for i in ids)))
+            if not recent:
+                role["_struggling"] = struggling_note(role, today_iso)
+                catch_up.append(role)
+            if not ignore_state:
+                for i in ids:
+                    seen.setdefault(i, today_iso)
+            continue
         if not ignore_state and not role.get("_repost") and any(i in seen for i in ids):
             for i in ids:
                 seen.setdefault(i, today_iso)
@@ -4219,9 +4420,11 @@ def jay_select(all_jobs: list[dict], seen: dict, checked: dict, history: dict,
         if ats:
             history[role["_jid"]] = {"first_seen": history.get(role["_jid"], {}).get("first_seen", today_iso),
                                      "ats": ats}
-        # Jay: nothing posted over 3 months ago. Remember it as seen so it is
-        # never read or sent later. A repost is a fresh ad, so it still shows.
-        if role_age_days(role, today_iso) > JAY_MAX_AGE_DAYS and not role.get("_repost"):
+        # Jay: nothing posted over 3 months ago, unless it is at one of his
+        # Solana companies (routes b and c), where it shows "open since".
+        # Remember it as seen so it is never read or sent later. A repost is
+        # a fresh ad, so it still shows.
+        if old and not company_route:
             for member in role.get("_members", []):
                 member["_too_old"] = role["posted_at"]
             if not ignore_state:
@@ -4231,6 +4434,19 @@ def jay_select(all_jobs: list[dict], seen: dict, checked: dict, history: dict,
         role["_struggling"] = struggling_note(role, today_iso)
         selected.append(role)
     return selected
+
+
+def _sent_recently(role: dict, seen: dict, today_iso: str) -> bool:
+    """True when Jay was sent this role in the last four weeks. A role seen
+    while over 3 months old after the 3-month rule began was hidden, not sent."""
+    dates = [seen[i] for i in role.get("_member_ids") or [role["_jid"]] if i in seen]
+    if not dates:
+        return False
+    first = min(dates)
+    if _days_between(first, today_iso) > JAY_CATCH_UP_DAYS:
+        return False
+    posted = role.get("posted_at", "")
+    return first < JAY_AGE_RULE_FROM or not posted or _days_between(posted, first) <= JAY_MAX_AGE_DAYS
 
 
 def jay_fetch_summary() -> list[str]:
@@ -4417,7 +4633,8 @@ def _plain_digest(lines: list[str]) -> str:
     return html.unescape(re.sub(r"<[^>]+>", "", "\n".join(lines)))
 
 
-def run(reset: bool = False, dry_run: bool = False, base_dir: Path | None = None) -> list[dict]:
+def run(reset: bool = False, dry_run: bool = False, base_dir: Path | None = None,
+        read_sheet: bool = False) -> list[dict]:
     """
     Scrape every configured board once, then fan out per-profile filtered
     digests to disk. Each profile maintains its own seen-jobs file so dedup
@@ -4464,9 +4681,30 @@ def run(reset: bool = False, dry_run: bool = False, base_dir: Path | None = None
     # showing up 5x from 5 boards in one run).
     this_run_urls: set[str] = set()
     all_jobs: list[dict] = []
-    global BLOCKLIST
-    book = _feed_sheet({} if dry_run else None)
+    global BLOCKLIST, PATCHES, SOLANA_BOARD_KEYS, PATCH_SPLIT_FROM
+    # A test run reads the Sheet only when asked (--with-sheet), and never writes it.
+    book = _feed_sheet({} if dry_run and not read_sheet else None)
     BLOCKLIST, blocks_from = load_blocklist(book)
+    PATCHES = load_patches(book)
+    _COMPACT_PATCHES.clear()
+    if PATCHES is not None and dry_run:
+        # The replay matches companies by the name kept in a seen id.
+        try:
+            for rec in book.targets().records() + book.clients().records():
+                name = (rec.get("Company") or "").strip()
+                if name and PATCHES.get(name):
+                    _COMPACT_PATCHES.setdefault(_id_part(name, 30), PATCHES.get(name))
+        except Exception as e:  # noqa: BLE001
+            print(f"  Replay names unreadable ({type(e).__name__})", file=sys.stderr)
+    PATCH_SPLIT_FROM = feed_state.get("patch_split_from") or today_iso
+    JAY_TAKEN.clear()
+    JAY_NOT_JAYS.clear()
+    JAY_RUST_FOR_HUGO.clear()
+    # The catch-up goes once, and waits for a day the Patch column can be
+    # read (a test run has no Sheet, so it shows what would be sent).
+    catch_up_run = not feed_state.get("jay_catch_up_sent") and (PATCHES is not None or dry_run)
+    catch_up_sent = False
+    catch_up_count = 0
     skipped = {"blocked": 0, "general applications": 0}
 
     print(f"\n{'='*55}", file=sys.stderr)
@@ -4576,6 +4814,23 @@ def run(reset: bool = False, dry_run: bool = False, base_dir: Path | None = None
     # first, so a big backlog is sent as one file rather than swallowed.
     MAX_JOBS_PER_PROFILE = 200
 
+    # Route c: the companies with roles on jobs.solana.com today.
+    SOLANA_BOARD_KEYS = {exact_company_key(j.get("company", "")) for j in all_jobs
+                         if j.get("source") == "SolanaJobs" and (j.get("company") or "").strip()}
+    print(f"  Patch column {'read' if PATCHES is not None else 'not read'}, "
+          f"{len(SOLANA_BOARD_KEYS)} companies on jobs.solana.com today", file=sys.stderr)
+
+    def write_roles(lines: list[str], jobs: list[dict], name: str) -> None:
+        """Engineering roles first, then the rest under their own heading."""
+        eng, other = engineering_first(jobs) if name in OTHER_ROLES_LABEL else (jobs, [])
+        for job in eng:
+            lines.extend(format_job_block(job))
+        if other:
+            if eng:
+                lines.extend([f"<b>{OTHER_ROLES_LABEL[name]}</b>", ""])
+            for job in other:
+                lines.extend(format_job_block(job))
+
     for p in PROFILES:
         seen = profile_seen[p["name"]]
         matches = p["matches"]
@@ -4594,20 +4849,56 @@ def run(reset: bool = False, dry_run: bool = False, base_dir: Path | None = None
                 _save_json(base / JAY_HISTORY_FILE, jay_history)
 
         # 1. Candidates: matching and not seen before
+        catch_up_path = out_dir / f"catch_up_{p['name']}.txt"
+        if catch_up_path.exists():
+            catch_up_path.unlink()
         if p["name"] == "jay":
+            catch_up = [] if catch_up_run else None
             candidates = jay_select(all_jobs, seen, jay_checked, jay_history, today_iso,
-                                    watcher_sent=load_watcher_sent(book))
+                                    watcher_sent=load_watcher_sent(book), catch_up=catch_up)
             for line in jay_fetch_summary():
                 print(line, file=sys.stderr)
+            if catch_up is not None:
+                catch_up_sent = True
+                catch_up_count = len(catch_up)
+                print(f"  Catch-up: {len(catch_up)} role(s) at Jay's Solana companies open over 3 months",
+                      file=sys.stderr)
+            if catch_up:
+                lines = [f"📎 <b>Catch-up, {timestamp}</b>",
+                         f"<i>{len(catch_up)} roles at your Solana companies, open over 3 months, "
+                         f"that weren't sent to you in the last four weeks</i>", ""]
+                write_roles(lines, sorted(catch_up, key=lambda j: (j.get("company", "").lower(),
+                                                                   j.get("title", "").lower())), "jay")
+                catch_up_path.write_text(_plain_digest(lines), encoding="utf-8")
         else:
             # Same order as before: first matching copy of each id wins.
+            # Hugo (the Patch split): his Rust rule plus the Rust roles Jay's
+            # reading found, minus every role that is Jay's.
             candidates, taken = [], set()
+            jay_seen = profile_seen["jay"]
+            hugo_reads = 0
             for job in all_jobs:
                 if job["_jid"] in seen or job["_jid"] in taken \
-                        or any(a in seen for a in job.get("_alt_jids") or ()) or not matches(job):
+                        or any(a in seen for a in job.get("_alt_jids") or ()):
+                    continue
+                if p["name"] == "hugo":
+                    if routes_to_jay(job, jay_seen):
+                        continue
+                    ok = job["_jid"] in JAY_RUST_FOR_HUGO or matches(job)
+                    if not ok and backlog_run and hugo_reads < HUGO_CATCH_UP_READS \
+                            and jay_seen_before_split(job, jay_seen):
+                        # A role only Jay had: read its ad once for Rust.
+                        hugo_reads += 1
+                        ok = rust_in_full_ad(job)
+                    # Reading the ad can show it mentions Solana, so check again.
+                    if not ok or routes_to_jay(job, jay_seen):
+                        continue
+                elif not matches(job):
                     continue
                 taken.add(job["_jid"])
                 candidates.append(job)
+            if p["name"] == "hugo" and hugo_reads:
+                print(f"  Hugo catch-up: {hugo_reads} ad(s) read of roles only Jay had", file=sys.stderr)
 
         def mark_seen(job):
             for jid in job.get("_member_ids") or [job["_jid"]]:
@@ -4620,8 +4911,7 @@ def run(reset: bool = False, dry_run: bool = False, base_dir: Path | None = None
                 mark_seen(job)
             lines = [f"📦 <b>{p['label']} backlog, {timestamp}</b>",
                      f"<i>{len(candidates)} roles</i>", ""]
-            for job in candidates:
-                lines.extend(format_job_block(job))
+            write_roles(lines, candidates, p["name"])
             backlog_path.write_text(_plain_digest(lines), encoding="utf-8")
             digest_path.write_text(
                 f"📦 <b>{p['label']}, {timestamp}</b>\n"
@@ -4691,6 +4981,15 @@ def run(reset: bool = False, dry_run: bool = False, base_dir: Path | None = None
             else:
                 regular_jobs.append(job)
 
+        # Jay and Hugo: engineering roles first. Everything else goes at the
+        # bottom under its own heading (the job blocks are unchanged, so the
+        # Patch app still reads jobs_digest.txt).
+        other_jobs: list[dict] = []
+        if p["name"] in OTHER_ROLES_LABEL:
+            regular_jobs, other_regular = engineering_first(regular_jobs)
+            big_co_jobs, other_big = engineering_first(big_co_jobs)
+            other_jobs = other_regular + other_big
+
         digest_lines: list[str] = []
         if regular_jobs:
             digest_lines.append(
@@ -4712,6 +5011,15 @@ def run(reset: bool = False, dry_run: bool = False, base_dir: Path | None = None
             for job in big_co_jobs:
                 digest_lines.extend(format_job_block(job))
 
+        if other_jobs:
+            if digest_lines:
+                digest_lines.append("")
+            digest_lines.append(f"🧭 <b>{OTHER_ROLES_LABEL[p['name']]}, {timestamp}</b>")
+            digest_lines.append(f"<i>{len(other_jobs)} roles</i>")
+            digest_lines.append("")
+            for job in other_jobs:
+                digest_lines.extend(format_job_block(job))
+
         # Jay only: sites that blocked us with a bot check or sign-in wall
         if p["name"] == "jay" and JAY_FETCH_STATS["blocked_hosts"]:
             digest_lines.append(
@@ -4728,14 +5036,36 @@ def run(reset: bool = False, dry_run: bool = False, base_dir: Path | None = None
         digest_path.write_text("\n".join(digest_lines), encoding="utf-8")
         save_seen_state()
 
+    # Notes at the end of Jay's digest (the Patch app reads the job blocks above).
+    jay_digest = out_dir / "jobs_digest.txt"
+    notes = []
+    if (out_dir / "catch_up_jay.txt").exists():
+        notes.append("📎 Catch-up attached: every role at your Solana companies that has been open over "
+                     "3 months and wasn't sent to you in the last four weeks. This comes once.")
+    if PATCHES is None and not dry_run:
+        notes.append("⚠️ The Sheet couldn't be read, so the Patch column is unknown today. Only companies "
+                     "on jobs.solana.com count as yours, and roles at others you marked Jay may be missing.")
+    if notes and jay_digest.exists():
+        jay_digest.write_text(jay_digest.read_text(encoding="utf-8").rstrip("\n") + "\n\n"
+                              + "\n".join(notes) + "\n", encoding="utf-8")
+
+    state = dict(feed_state)
+    state.setdefault("patch_split_from", PATCH_SPLIT_FROM)
+    if catch_up_sent:
+        state["jay_catch_up_sent"] = today_iso
     if dry_run:
+        _write_patch_replay(all_jobs, profile_seen["jay"], out_dir, today_iso,
+                            catch_up_count if catch_up_sent else None)
         _write_dry_run_report(all_jobs, out_dir, today_iso)
-    elif JAY_FETCH_STATS["over_budget"]:
-        # Not every old job was read yet: stay in backlog mode next run so
-        # the leftovers also arrive as one file instead of a flood.
-        print(f"  Backlog mode continues: {JAY_FETCH_STATS['over_budget']} ads still to read", file=sys.stderr)
     else:
-        _save_json(base / FEED_STATE_FILE, {"jay_feed_version": JAY_FEED_VERSION})
+        if JAY_FETCH_STATS["over_budget"]:
+            # Not every old job was read yet: stay in backlog mode next run so
+            # the leftovers also arrive as one file instead of a flood.
+            print(f"  Backlog mode continues: {JAY_FETCH_STATS['over_budget']} ads still to read",
+                  file=sys.stderr)
+        else:
+            state["jay_feed_version"] = JAY_FEED_VERSION
+        _save_json(base / FEED_STATE_FILE, state)
 
     # For backward compat with anyone running the script locally and piping
     # stdout to a file, also echo Jay's digest to stdout.
@@ -4744,6 +5074,79 @@ def run(reset: bool = False, dry_run: bool = False, base_dir: Path | None = None
         print(jay_path.read_text(encoding="utf-8"))
 
     return all_jobs
+
+
+REPLAY_DAY = "2026-12-16"     # the backlog Jay was sent after the feed upgrade
+
+
+def _id_part(text: str, n: int) -> str:
+    """A name as make_seen_id keeps it (letters and digits, cut to n)."""
+    return re.sub(r"[^a-z0-9]", "", (text or "").lower())[:n]
+
+
+def _write_patch_replay(all_jobs: list[dict], jay_seen: dict, out_dir: Path, today_iso: str,
+                        catch_up_count: int | None) -> None:
+    """Test run only: how the 16 Dec backlog sorts under the Patch split.
+    Counts only (the log is public). Roles still open are judged with the
+    feed's own rule, reading the ad. Roles closed since are judged by name
+    only, from the id the feed kept (job::title::company)."""
+    ids = [i for i, day in jay_seen.items() if day == REPLAY_DAY]
+    by_id: dict[str, dict] = {}
+    for job in all_jobs:
+        for i in (job["_jid"], *(job.get("_alt_jids") or ())):
+            by_id.setdefault(i, job)
+    open_counts: Counter = Counter()
+    closed_counts: Counter = Counter()
+    board = {_id_part(c, 30) for c in SOLANA_BOARD_KEYS}
+    for jid in ids:
+        job = by_id.get(jid)
+        if job is not None:
+            copy = dict(job)
+            tidy_jay_job(copy)
+            decision, reason = jay_evaluate(copy, job)
+            route = copy.get("_jay_route", "")
+            if decision:
+                open_counts[{"a": "stay with Jay: Solana, SVM or Anchor in the title or ad",
+                             "b": "stay with Jay: the company's Patch is Jay",
+                             "c": "stay with Jay: the company is on jobs.solana.com"}.get(route, "stay with Jay")] += 1
+            elif copy.get("_rust_for_hugo"):
+                open_counts["move to Hugo: Rust, no Solana"] += 1
+            elif decision is None:
+                open_counts["undecided: the ad couldn't be read today"] += 1
+            else:
+                open_counts["drop: " + ("closed or on the Blocked tab" if "closed" in reason or "Blocked" in reason
+                                        else "no Solana or Rust found in the ad")] += 1
+            continue
+        parts = jid.split("::")
+        if len(parts) != 3 or parts[0] != "job":
+            closed_counts["no longer open, can't be judged (no name in its id)"] += 1
+            continue
+        title, company = parts[1], parts[2]
+        patch = _COMPACT_PATCHES.get(company, "")
+        if patch == patches.JAY:
+            closed_counts["no longer open, would stay with Jay: the company's Patch is Jay"] += 1
+        elif patch != patches.HUGO and company in board:
+            closed_counts["no longer open, would stay with Jay: the company is on jobs.solana.com"] += 1
+        elif any(word in title for word in ("solana", "svm", "anchor")):
+            closed_counts["no longer open, would stay with Jay: Solana in the title"] += 1
+        else:
+            closed_counts["no longer open, would move to Hugo (unless its ad mentioned Solana)"] += 1
+    lines = ["Patch split replay: the 16 Dec backlog under the new rules (counts only)", ""]
+    if catch_up_count is not None:
+        lines.append(f"Catch-up attachment (sent once): {catch_up_count} roles at Jay's Solana companies "
+                     "open over 3 months that he wasn't sent in the last four weeks")
+    lines.append(f"Patch column: {'read from the Sheet' if PATCHES is not None else 'not read (jobs.solana.com only)'}")
+    lines.append(f"Role ids first recorded on {REPLAY_DAY}: {len(ids)}")
+    lines.append(f"  Still open today: {sum(open_counts.values())}")
+    lines += [f"    {n} {label}" for label, n in sorted(open_counts.items())]
+    lines.append(f"  No longer open: {sum(closed_counts.values())}")
+    lines += [f"    {n} {label}" for label, n in sorted(closed_counts.items())]
+    text = "\n".join(lines) + "\n"
+    (out_dir / "patch_replay.txt").write_text(text, encoding="utf-8")
+    print("\n" + text, file=sys.stderr)
+
+
+_COMPACT_PATCHES: dict[str, str] = {}   # company name as in a seen id -> Patch (set with the Sheet)
 
 
 def _write_dry_run_report(all_jobs: list[dict], out_dir: Path, today_iso: str) -> None:
@@ -4785,5 +5188,7 @@ if __name__ == "__main__":
     parser.add_argument("--reset", action="store_true")
     parser.add_argument("--dry-run", action="store_true",
                         help="write digests to ./dry_run/ and save no state")
+    parser.add_argument("--with-sheet", action="store_true",
+                        help="with --dry-run: read the Sheet (never written) for the Patch column")
     args = parser.parse_args()
-    run(reset=args.reset, dry_run=args.dry_run)
+    run(reset=args.reset, dry_run=args.dry_run, read_sheet=args.with_sheet)
