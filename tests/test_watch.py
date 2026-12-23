@@ -543,3 +543,53 @@ def test_a_gone_page_jay_confirmed_is_reported_once(monkeypatch):
     boards["Kite"] = r.Result(r.GONE, note="page gone (404)")
     _, msgs = watch.run(s, CONFIG, "2026-12-19", weekend=False, dry=False)
     assert len(msgs) == 1 and "you confirmed has gone" in msgs[0]
+
+
+# ---------------------------------------------------------------------------
+# The Not read tab (Jay, 16 and 23 Dec 2026)
+# ---------------------------------------------------------------------------
+
+NOT_READ_ROWS = [row("Nova", "https://jobs.ashbyhq.com/nova", platform="Ashby"),
+                 row("Kite", "https://kite.xyz/careers", how="page + Claude"),
+                 row("Bolt", "https://bolt.xyz/careers", how="JSON in page"),
+                 row("Fern", "https://fern.xyz/jobs", how="RSS", confidence="confirmed by Jay"),
+                 row("Moss", "https://jobs.ashbyhq.com/moss", platform="Ashby")]
+NOT_READ_BOARDS = {"Nova": r.Result(r.FAILED, note="error 403"),
+                   "Kite": r.Result(r.NEEDS_CLAUDE, chars=900, fingerprint="abc"),
+                   "Bolt": r.Result(r.GONE, note="page gone (404)"),
+                   "Fern": r.Result(r.NOT_JOBS, note="the careers page's feed is a blog, not a list of jobs"),
+                   "Moss": [("1", "Rust Engineer", "")]}
+
+
+def test_not_read_tab_names_each_company_and_why(monkeypatch):
+    s = _sheet(NOT_READ_ROWS)
+    boards = dict(NOT_READ_BOARDS)
+    _board(monkeypatch, boards)
+    watch.run(s, CONFIG, TODAY, weekend=False, dry=False)
+    got = [(x["Company"], x["Why"]) for x in s.not_read().records()]
+    assert got == [("Kite", "Waiting for the Claude step"), ("Nova", "Couldn't be read"),
+                   ("Bolt", "Careers page gone"), ("Fern", "Not a list of jobs")]   # Moss was read
+    by_name = {x["Company"]: x for x in s.not_read().records()}
+    assert by_name["Nova"]["Detail"] == "error 403" and by_name["Nova"]["Date"] == TODAY
+    assert by_name["Nova"]["Careers URL"] == "https://jobs.ashbyhq.com/nova"
+    assert "you confirmed this page" in by_name["Fern"]["Detail"]
+    # Rewritten on every run: a company read next time leaves the list.
+    boards["Nova"] = [("2", "Designer", "")]
+    watch.run(s, CONFIG, "2026-12-16", weekend=False, dry=False)
+    assert "Nova" not in {x["Company"] for x in s.not_read().records()}
+
+
+def test_test_run_lists_not_read_companies_in_the_test_run_tab(monkeypatch):
+    s = _sheet(NOT_READ_ROWS)
+    _board(monkeypatch, dict(NOT_READ_BOARDS))
+    watch.run(s, CONFIG, TODAY, weekend=False, dry=True)
+    assert s.not_read().records() == []                       # a test run changes nothing
+    text = [x["Message"] for x in s.test_run().records()]
+    assert text[0].startswith("Not read this run (test run): 4 of 5 watched companies")
+    assert "Waiting for the Claude step (1): Kite" in text
+    assert "Couldn't be read (1): Nova (error 403)" in text
+
+
+def test_not_read_names_never_reach_the_log():
+    line = watch.log_line({"companies": 5, r.READ: 1, r.FAILED: 1, r.NEEDS_CLAUDE: 1, "claude page chars": 900})
+    assert "Nova" not in line and "Kite" not in line and line.startswith("Watcher: 5 companies")

@@ -349,10 +349,13 @@ def run(sheet, config: dict, today: str, weekend: bool, dry: bool, tagger=None) 
     blocked: list[str] = []
     gone_confirmed: list[str] = []
     dropped: list[tuple[str, str]] = []
+    not_read: list[dict] = []
     for row in rows:
         company = row["Company"].strip()
         res = r.read_row(row)
         counts[res.status] += 1
+        if res.status != r.READ:
+            not_read.append(not_read_row(row, res, today))
         if res.status == r.BLOCKED:
             blocked.append(company)
             if not dry:
@@ -498,9 +501,70 @@ def run(sheet, config: dict, today: str, weekend: bool, dry: bool, tagger=None) 
                         + "\n".join(f"{html.escape(c, quote=False)}: {html.escape(why, quote=False)}"
                                     for c, why in sorted(dropped)))
 
+    write_not_read(sheet, not_read, len(rows), dry)
     if not dry:
         sheet.memory().replace_all(memory.records(today))
     return dict(counts), messages
+
+
+# ---------------------------------------------------------------------------
+# The companies the watcher couldn't read (Jay, 16 and 23 Dec 2026)
+# ---------------------------------------------------------------------------
+
+# Why, in the order the groups are listed.
+NOT_READ_WHY = {
+    r.NEEDS_CLAUDE: "Waiting for the Claude step",
+    r.FAILED: "Couldn't be read",
+    r.GONE: "Careers page gone",
+    r.BLOCKED: "Bot check",
+    r.NOT_JOBS: "Not a list of jobs",
+}
+NOT_READ_DETAIL = {
+    r.NEEDS_CLAUDE: "its own careers page, which only the Claude step can read (not switched on yet)",
+    r.BLOCKED: "never bypassed, so the finder tries the job boards instead",
+}
+
+
+def not_read_row(row: dict, res: r.Result, today: str) -> dict:
+    detail = res.note or NOT_READ_DETAIL.get(res.status, "")
+    if res.status == r.BLOCKED:
+        detail = f"{detail}, {NOT_READ_DETAIL[r.BLOCKED]}" if res.note else NOT_READ_DETAIL[r.BLOCKED]
+    if res.status == r.NOT_JOBS and (row.get("Confidence") or "").strip().lower() == d.CONFIRMED:
+        detail += " (you confirmed this page, so it stays)"
+    elif res.status == r.NOT_JOBS:
+        detail += " (dropped, the finder looks for the right page)"
+    return {"Company": row["Company"].strip(), "Why": NOT_READ_WHY.get(res.status, res.status),
+            "Careers URL": (row.get("Careers URL") or "").strip(), "Detail": detail, "Date": today}
+
+
+def _not_read_order(rec: dict) -> tuple:
+    order = list(NOT_READ_WHY.values())
+    why = rec["Why"]
+    return (order.index(why) if why in order else len(order), rec["Company"].lower())
+
+
+def not_read_messages(recs: list[dict], watched: int) -> list[str]:
+    """The test run's copy of the Not read tab, one message per reason."""
+    out = [f"Not read this run (test run): {len(recs)} of {watched} watched companies. "
+           "A real run writes the same list to the Not read tab."]
+    groups: dict[str, list[dict]] = {}
+    for rec in recs:
+        groups.setdefault(rec["Why"], []).append(rec)
+    for why, group in groups.items():
+        names = [rec["Company"] if why == NOT_READ_WHY[r.NEEDS_CLAUDE] or not rec["Detail"]
+                 else f"{rec['Company']} ({rec['Detail']})" for rec in group]
+        out.append(f"{why} ({len(group)}): " + ", ".join(names))
+    return out
+
+
+def write_not_read(sheet, recs: list[dict], watched: int, dry: bool) -> None:
+    """Rewritten on every real run, in one request. A test run writes it to
+    the Test run tab instead and changes nothing else."""
+    recs = sorted(recs, key=_not_read_order)
+    if dry:
+        sheet.write_test_run(not_read_messages(recs, watched), fresh=False)
+    else:
+        sheet.not_read().replace_all(recs)
 
 
 def log_line(counts: dict) -> str:
