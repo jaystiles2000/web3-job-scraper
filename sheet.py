@@ -87,6 +87,10 @@ BLOCKED_SEED = [
 ]
 TEST_RUN_TAB = "Test run"
 TEST_RUN_COLUMNS = ["Date", "Message"]
+# The watched companies the watcher couldn't read on its last run, and why
+# (Jay, 16 and 23 Dec 2026). Names stay here, never in the public log.
+NOT_READ_TAB = "Not read"
+NOT_READ_COLUMNS = ["Company", "Why", "Careers URL", "Detail", "Date"]
 
 # Where a row came from (the Source column). Client rows are watched like
 # targets but never count as targets when the daily feed adds its tags.
@@ -120,7 +124,7 @@ ABOUT_TEXT = [
     ["Add a target by typing its name in a new row. To remove a target, delete its row."],
     ["Current, mine and lapsed clients are added here by themselves. Past clients are added when one of their roles reaches your feed."],
     ["The watcher finds its website and careers page by itself on its next run, and fills in the other columns."],
-    ["Confidence: high, medium and check rows are watched, if their Patch is Jay. Uncertain rows are not watched until you check them."],
+    ["Confidence: high, medium and check rows are watched, unless their Patch is Hugo. Uncertain rows are not watched until you check them."],
     ["Confidence 'check': matched on name alone, and names can clash. Its alerts say so. If it's the right company, set Confidence to 'confirmed by Jay'. If not, set Status to 'off' or paste the right careers page and clear Status."],
     ["Found a careers page the watcher missed (Status 'no careers page' or 'website not found')? Paste it into Careers URL. The next run checks it and starts watching."],
     ["Status 'website not found': you can add the Website instead, and the next run looks for the careers page."],
@@ -140,13 +144,14 @@ ABOUT_TEXT = [
     ["Blocked: companies and titles that never reach you, in any feed or watcher alert. One per row: a Company (it also blocks names that start with the same words, like 'Nova' blocks 'Nova Labs'), or a 'Title starts with' (like 'Language Lead'). Why is for your notes. Add or delete rows any time. The next run uses them."],
     [""],
     ["Patch (Clients and Targets tabs): Jay, Hugo or check. Jay keeps Solana, Hugo gets non-Solana Rust."],
-    ["Jay: every role at the company comes to your feed, and the watcher watches it (only Jay companies are watched). Hugo: its Rust roles go to Hugo. A role that mentions Solana, SVM or Anchor still comes to you. check: not sure yet, please choose."],
+    ["Jay: every role at the company comes to your feed, and the watcher alerts on all its new roles. Hugo: its Rust roles go to Hugo, and the watcher doesn't watch it. A role that mentions Solana, SVM or Anchor still comes to you. check: not sure yet, please choose. Until you do, the watcher only alerts on its roles that mention Solana, SVM or Anchor."],
     ["The watcher fills a blank Patch by itself. Jay if the company is on jobs.solana.com or at least 2 of its recent ads (and a third of them) mention Solana, SVM or Anchor. check for a weaker sign (one ad, its website, its GitHub) or when nothing could be read. Hugo if its ads show no sign at all."],
     ["Patch evidence says why. A Patch you type yourself always wins: the watcher never changes it again and marks it 'set by Jay'. Clear the cell to let the watcher fill it again. An automatic 'check' is looked at again each week."],
     ["Plan: paste a list into a tab named Plan, with the columns Company, Also known as, Website and Patch. The next run sets the Patch on those companies' Clients and Targets rows (exact name or one of the other names), adds the rest to the Targets tab, then renames the tab 'Plan (used)', which is safe to delete."],
     [""],
     ["Watcher memory: the watcher's own notes (jobs already seen, cooldowns). Please don't edit it."],
     ["Test run: what the last test run would have sent you on Telegram. Safe to ignore or clear."],
+    ["Not read: the watched companies the watcher couldn't read on its last run, and why. It is rewritten on every run. Sort by Why to see each group. A test run writes the same list to the Test run tab instead."],
 ]
 
 
@@ -364,6 +369,9 @@ class Sheet:
 
     def test_run(self) -> Tab:
         return Tab(self._worksheet(TEST_RUN_TAB, len(TEST_RUN_COLUMNS)), TEST_RUN_COLUMNS)
+
+    def not_read(self) -> Tab:
+        return Tab(self._worksheet(NOT_READ_TAB, len(NOT_READ_COLUMNS)), NOT_READ_COLUMNS)
 
     def write_test_run(self, messages: list[str], fresh: bool) -> None:
         """What a test run would have sent Jay, as plain text (Telegram's

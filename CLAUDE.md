@@ -9,7 +9,7 @@ This repo belongs to Jay, a Principal Consultant at a crypto recruitment agency 
 - Never push to `main`. Open a pull request for every change so Jay can approve it.
 - Before opening a PR, run the changed scraper in dry-run mode and show Jay a sample of what it would send.
 
-## Current work (Jay, 22 Dec 2026)
+## Current work (Jay, 22 and 23 Dec 2026)
 
 The pause ended on 21 Dec. Standing rules:
 
@@ -19,8 +19,8 @@ The pause ended on 21 Dec. Standing rules:
 
 Jay's 22 Dec fixes, in this order:
 
-1. **PR A (his items 1 to 5): built.** The company comes from the job, pages that aren't jobs are skipped, the Blocked tab, one copy per role, and the finder's wording. The rules are in the sections below.
-2. **PR B (his items 6 to 8): the Patch split**, agreed on 17 Dec. Built on the branch (22 Dec), not merged yet. It replaces the 17 Dec idea of a Rust-only section at the bottom of Jay's digest. The rules are in "Rules for Jay's job feed" and "Hugo's job feed" below.
+1. **PR A (his items 1 to 5): merged 22 Dec (#12).** The company comes from the job, pages that aren't jobs are skipped, the Blocked tab, one copy per role, and the finder's wording. The rules are in the sections below.
+2. **PR B (his items 6 to 8): the Patch split**, agreed on 17 Dec. Merged 23 Dec (#13). The first run under it is the 06:43 run on 24 Dec, which sends the one-time catch-up file. It replaces the 17 Dec idea of a Rust-only section at the bottom of Jay's digest. The rules are in "Rules for Jay's job feed" and "Hugo's job feed" below.
    - **Patch column** on the Targets and Clients tabs, Jay or Hugo. Jay if the company has a board on jobs.solana.com, a Solana program, or Solana, SVM or Anchor in its recent ads, otherwise Hugo. "check" with a note in Evidence when unsure. A value Jay types always wins.
    - **January plan:** Jay pastes his list into a "Plan" tab (company, also known as, website, Patch). Each one goes on the Targets tab with that Patch, or has its Patch set on the Clients tab if it's already a client. Never commit the list.
    - **Jay's feed:** a role comes to him if (a) the title or ad mentions Solana, SVM or Anchor (the framework), at any company, or (b) the company's Patch is Jay, or (c) the company is on jobs.solana.com and isn't marked Hugo. Engineering roles first, everything else at the bottom under "Other roles at Solana companies". Tags, struggling flags and send-once stay.
@@ -40,11 +40,18 @@ Jay's 22 Dec fixes, in this order:
      - Hugo's catch-up: on that first run, roles Jay was sent under the old rule that Hugo never had get their ad read once (up to 400) and go to Hugo if it mentions Rust, not Solana, at a crypto company.
      - The replay is the feed's test run started by hand with "with_sheet" ticked. It reads the Sheet, never writes it, prints counts only and uploads nothing. The review list (every company marked Jay or check, check rows first) goes to the Test run tab on a watcher test run.
 
+Jay's 23 Dec decisions (before his Christmas break):
+
+- **Catch-up check:** 8 of the 9 roles Jay named that only reached Hugo on 16 Dec go in the 24 Dec catch-up file. The ninth (posted 25 Nov) was sent to Jay on 25 Nov and is under 3 months old, so send-once keeps it out. Checked by running the selection code against that day's jobs.solana.com listings.
+- **Pause the 06:43 morning task until 4 January** once the 24 Dec run checks out. GitHub's own schedules (the late feed backup and the 15:30 UTC watcher) are enough while he's off. Switch it back on for 4 January.
+- **Email stays off** for now (the three Gmail secrets aren't set).
+- **The unread companies, by name** (item 3 below, built 23 Dec): the watcher writes every watched company it couldn't read, and why, to a "Not read" tab on the Sheet, rewritten on every run. A test run writes the same list to the Test run tab instead. Names never go in the log.
+
 Then, in this order:
 
 1. The monthly cost of the Claude step (reading the careers pages that wait for it), worked out from the real runs.
 2. The job board audit report (report only, no code changes).
-3. **Name the careers pages that failed** (Jay, 16 Dec). The first real watcher run after #7 had 14 failed, up from 4. The log can't name them (counts only), so give Jay the list another way, for example in the Sheet.
+3. **Name the careers pages that failed** (Jay, 16 Dec). The first real watcher run after #7 had 14 failed, up from 4. The log can't name them (counts only), so give Jay the list another way, for example in the Sheet. Built on 23 Dec as the Not read tab (see above).
 4. **Clean up the market map (`jay_personal`)** (Jay asked on 17 Dec, so this is allowed). It should no longer show:
    - Engineering and design roles, such as DevOps and designer roles.
    - Talent network posts (general applications are now skipped for every feed, see "One role, once").
@@ -62,7 +69,7 @@ Then, in this order:
 | `send_telegram.py`, `send_email.py` | Send the feed's digests to Telegram. Everything that reaches Jay's own chats (never Hugo's) is also copied, and the last step of each workflow emails the copies to Jay. |
 | `run_guard.py` | Makes the feed run once a day: the 06:43 morning run, or the late backup schedule if the morning run failed (see "Morning email"). |
 | `patches.py`, `bd-watcher/fill_patch.py` | The Patch column (Jay or Hugo) and the Plan tab. The fill step runs after the watcher and only fills blank cells. |
-| `sheet.py`, `company_names.py` | The Google Sheet (Targets, Clients, Blocked, Watcher memory, Test run and About tabs) and how company names are matched. |
+| `sheet.py`, `company_names.py` | The Google Sheet (Targets, Clients, Blocked, Watcher memory, Test run, Not read and About tabs) and how company names are matched. |
 | `.github/workflows/scraper-dry-run.yml` | Runs on every push to a branch: offline tests, a dry run of the feed and the board audit. Sends and saves nothing. |
 | `tests/` | Offline tests. Made-up company names only. |
 | `raises_scraper.py` | Funding raises scraper. It is no longer scheduled because it was removed from `scraper.yml` on 13 Apr 2026. |
@@ -243,6 +250,7 @@ Never exclude anyone automatically.
 Jay wants everything in his inbox by 8:30 UK time so he can use it for the day.
 
 - **The morning runs start at 06:43 UK time.** A Claude scheduled task ("Morning runs for Jay's email (this session)") starts the feed and the watcher through GitHub's "run workflow" button, because GitHub's own schedules start hours late. The feed takes about 20 minutes and the watcher about 8, so the emails arrive around 07:05 to 07:15.
+- **Paused from 25 Dec to 4 January** (Jay, 23 Dec), once the 24 Dec run checks out. GitHub's own schedules run meanwhile.
 - **The task fires into this working session** (since 22 Dec), not a fresh session each morning. The first task started fresh sessions that couldn't reach the repo, so it failed every day from 18 to 22 Dec. That task is switched off, not deleted. If this session is busy at 06:43, the start waits until it is free.
 - **The feed runs once a day** (fixed 17 Dec). A feed day starts at 06:00 UK time. `run_guard.py` skips a run when the feed already finished successfully since then. So the 06:43 morning run always runs, and the old 08:00 UTC schedule, which starts 8 to 20 hours late, is only a backup that runs on a day the morning run failed. (The first rule, "not in the last 20 hours", let the late backup run every evening and would have skipped every morning run.) This also keeps the Patch app's `jobs_digest.txt` from being replaced by a near-empty second digest. A run started by hand with "force" ticked always runs.
 - **The watcher's morning schedule (06:30 UTC) was removed**, because the 06:43 task replaces it. Its 15:30 UTC schedule stays for the afternoon run.
