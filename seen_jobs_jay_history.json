@@ -11,6 +11,10 @@
     "first_seen": "2026-12-16",
     "ats": "ashby:chainalysis-careers:c46d0677-78e6-4f5a-b90d-7e9c9fa837c9"
   },
+  "job::branddesigner::phantom": {
+    "first_seen": "2026-12-24",
+    "ats": "ashby:phantom:e9b7f265-ea29-40f9-91df-f38950d64526"
+  },
   "job::businessdevelopmentrepresentative::squads": {
     "first_seen": "2026-05-19",
     "ats": "ashby:squads:6a8dd1d6-f326-429e-a818-ff3ff570bf21"
@@ -87,9 +91,17 @@
     "first_seen": "2026-05-14",
     "ats": "greenhouse:aptoslabs:4645494005"
   },
+  "job::headofinternalcommunications::phantom": {
+    "first_seen": "2026-12-24",
+    "ats": "ashby:phantom:4546557f-2ecd-46fe-addd-458f8ab97ee6"
+  },
   "job::headofsecurity::helius": {
     "first_seen": "2026-11-02",
     "ats": "ashby:helius:5256ef0f-55d0-4a1f-9696-edd6fe56bf1e"
+  },
+  "job::headofvip::phantom": {
+    "first_seen": "2026-12-24",
+    "ats": "ashby:phantom:22ba52c8-d504-4e58-b1e7-1c32f7053eb3"
   },
   "job::informationsecurityengineerproduct::aptoslabs": {
     "first_seen": "2026-05-14",
@@ -306,6 +318,10 @@
   "job::staffthreatdetectionengineer::chainalysis": {
     "first_seen": "2026-05-14",
     "ats": "ashby:chainalysis-careers:46e87d8f-0232-47bc-8c86-721e6928cbfd"
+  },
+  "job::staffuxresearcher::phantom": {
+    "first_seen": "2026-12-24",
+    "ats": "ashby:phantom:0c422449-5b05-41ee-a000-0d5c04f78bea"
   },
   "job::uxresearcher::phantom": {
     "first_seen": "2026-11-07",
