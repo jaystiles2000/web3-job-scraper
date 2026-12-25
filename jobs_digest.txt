@@ -1,4 +1,19 @@
-📦 <b>Solana / Rust, 24 Dec 2026 06:50</b>
-Backlog after the feed upgrade: 112 roles. Full list attached. Normal daily digests start tomorrow.
+🧭 <b>Other roles at Solana companies, 25 Dec 2026 15:23</b>
+<i>3 roles</i>
 
-📎 Catch-up attached: every role at your Solana companies that has been open over 3 months and wasn't sent to you in the last four weeks. This comes once.
+<b>Growth Product Manager, Solana Mobile</b>
+🏢 Solana
+🔗 https://jobs.electriccapital.com/companies/solana-2/jobs/104069468-104069468-growth-product-manager-solana-mobile
+
+<b>Enterprise Account Executive, Solana</b>
+🏢 Alchemy
+📍 San Francisco
+⏳ Struggling to hire: open since Apr 2026 (8 months)
+🔗 https://jobs.theblockchainassociation.org/companies/alchemy-2/jobs/76593892-76593892-enterprise-account-executive-solana
+
+<b>Junior Chief of Staff (Part-Time)</b>
+🏢 True Markets
+📍 Ny Usa
+🔗 https://cryptojobslist.com/jobs/junior-chief-of-staff-part-time-new-york-ny-usa-at-true-markets
+
+🔎 Couldn't read full ads on linkedin.com (bot check or sign-in wall). Worth a look by hand.

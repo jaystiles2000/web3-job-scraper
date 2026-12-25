@@ -199,6 +199,10 @@
     "first_seen": "2026-11-25",
     "ats": "ashby:helius:ef6939bf-2f91-44fb-ae32-df9ba9272dc3"
   },
+  "job::seniorproductdesigner::phantom": {
+    "first_seen": "2026-12-24",
+    "ats": "ashby:phantom:0844373f-aecc-4290-bd1e-159d15b29ae2"
+  },
   "job::seniorproductmanagerblockchain::rain": {
     "first_seen": "2026-12-16",
     "ats": "ashby:rain:f2b4722b-7c9c-4053-9fdd-f04e2cba1ff7"
@@ -270,6 +274,10 @@
   "job::softwareengineerpaymentsproductlead::aptoslabs": {
     "first_seen": "2026-10-02",
     "ats": "greenhouse:aptoslabs:4720917005"
+  },
+  "job::softwareengineerwallets::rain": {
+    "first_seen": "2026-12-24",
+    "ats": "ashby:rain:6393bceb-88cf-4806-a51c-401be580c59e"
   },
   "job::solanaprogramengineer::solanafoundation": {
     "first_seen": "2026-05-14",
