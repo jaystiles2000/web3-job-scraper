@@ -1,19 +1,30 @@
-🧭 <b>Other roles at Solana companies, 25 Dec 2026 15:23</b>
-<i>3 roles</i>
+🆕 <b>Solana / Rust Jobs — 26 Dec 2026 14:44</b>
+<i>3 new jobs</i>
 
-<b>Growth Product Manager, Solana Mobile</b>
-🏢 Solana
-🔗 https://jobs.electriccapital.com/companies/solana-2/jobs/104069468-104069468-growth-product-manager-solana-mobile
+<b>Software Engineer, Hermes Cloud</b>
+🏢 Nous Research
+📍 Remote
+🔗 https://jobs.solana.com/companies/nous-research/jobs/104109371-104109371-software-engineer-hermes-cloud
 
-<b>Enterprise Account Executive, Solana</b>
-🏢 Alchemy
-📍 San Francisco
-⏳ Struggling to hire: open since Apr 2026 (8 months)
-🔗 https://jobs.theblockchainassociation.org/companies/alchemy-2/jobs/76593892-76593892-enterprise-account-executive-solana
+<b>Software Engineer, General</b>
+🏢 Nous Research
+📍 Remote
+⏳ Struggling to hire: open since Sep 2026 (2 months)
+🔗 https://jobs.solana.com/companies/nous-research/jobs/95189285-95189285-software-engineer-general
 
-<b>Junior Chief of Staff (Part-Time)</b>
-🏢 True Markets
-📍 Ny Usa
-🔗 https://cryptojobslist.com/jobs/junior-chief-of-staff-part-time-new-york-ny-usa-at-true-markets
+<b>Back End Developer</b>
+🏢 Bags
+📍 Remote
+⏳ Struggling to hire: open since Oct 2025 (14 months)
+🔗 https://jobs.solana.com/companies/bags-2-885febdd-f1ea-4d14-9ac5-7d343038082f/jobs/61168115-61168115-back-end-developer
+
+
+🧭 <b>Other roles at Solana companies, 26 Dec 2026 14:44</b>
+<i>1 roles</i>
+
+<b>Senior Counsel</b>
+🏢 Nous Research
+📍 Remote
+🔗 https://jobs.solana.com/companies/nous-research/jobs/104109372-104109372-senior-counsel
 
 🔎 Couldn't read full ads on linkedin.com (bot check or sign-in wall). Worth a look by hand.
