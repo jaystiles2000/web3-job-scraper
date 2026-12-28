@@ -96,7 +96,7 @@ FOUND, MISSING, UNKNOWN = "found", "missing", "unknown"
 VARIANT_DROP = {"labs", "lab", "foundation", "network", "protocol", "finance", "capital", "ventures",
                 "fund", "vc", "markets", "technology", "technologies", "systems", "association",
                 "dao", "xyz", "inc", "hq", "io", "the"}
-MAX_VARIANTS = 6
+MAX_VARIANTS = 7
 
 _status_cache: dict[tuple[str, str], tuple[str, int]] = {}
 
@@ -161,7 +161,7 @@ def name_variants(company: str, old_slug: str) -> list[str]:
     words = re.sub(r"[^a-z0-9]+", " ", company.lower()).split()
     core = [x for x in words if x not in VARIANT_DROP] or words
     joined, short = "".join(words), "".join(core)
-    out = [joined, "-".join(words), short, "-".join(core), f"{short}labs", f"{short}-labs",
+    out = [joined, "-".join(words), short, "-".join(core), core[0], f"{short}labs", f"{short}-labs",
            f"{short}xyz", f"{short}hq", old_slug.replace("-", "").replace("%20", "")]
     seen, keep = {old_slug.lower()}, []
     for v in out:
