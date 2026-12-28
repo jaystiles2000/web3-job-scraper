@@ -313,7 +313,6 @@ def diagnose(kind: str, company: str, slug: str, boards: dict, hosts: dict, site
     return out
 
 
-BOARD_PAGE = {"ashby": "https://jobs.ashbyhq.com/{slug}", "lever": "https://jobs.lever.co/{slug}"}
 
 GROUPS = [
     ("1. Wrong or moved name, fixed (the new board links to the company's website)", lambda x: "suggest" in x),

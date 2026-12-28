@@ -17,7 +17,7 @@ def test_clawjobs_gives_company_ad_link_and_date(web):
          "url": "https://jobs.ashbyhq.com/novalabs/11111111-2222-3333-4444-555555555555",
          "created_at": "2026-12-20T10:00:00Z", "location": "Remote"},
         {"id": 102, "title": "Head of Growth", "company_name": "Kite Protocol", "is_active": True,
-         "url": "", "created_at": "2026-12-21T10:00:00Z"},
+         "url": "", "created_at": "2026-12-21T10:00:00Z", "location": ["Poland", "Spain"]},
         {"id": 103, "title": "Closed Role Engineer", "company_name": "Moss", "is_active": False,
          "url": "https://jobs.lever.co/moss/11111111-2222-3333-4444-555555555555"},
     ]))
@@ -27,6 +27,7 @@ def test_clawjobs_gives_company_ad_link_and_date(web):
     assert rust["url"] == rust["apply_url"] and w._ats_match(rust["url"])       # the company's own ad
     assert rust["posted_at"] == "2026-12-20" and rust["source"] == "ClawJobs"
     assert jobs[1]["url"] == "https://clawjobs.cc/jobs/102" and "apply_url" not in jobs[1]
+    assert rust["location"] == "Remote" and jobs[1]["location"] == "Poland, Spain"   # a list of places
     assert "ClawJobs" in w.JAY_CRYPTO_BOARD_SOURCES
 
 
@@ -167,3 +168,25 @@ def test_a_new_board_must_link_to_the_companys_website(monkeypatch):
     monkeypatch.setattr(a, "final_site", lambda d: "kitepay.com" if d == "kite.io" else "")
     ok, why = a.website_check("Kite", "ashby", "kite", sites)
     assert ok is True and "now goes" in why                       # the listed website moved there
+
+
+def test_hugo_gets_one_copy_of_a_role_listed_on_two_sites(web, tmp_path, monkeypatch):
+    """28 Dec: a role came twice in Hugo's catch-up file, once from a site
+    that gave no company name and once with it. One copy per role now
+    applies to Hugo's feed too."""
+    ad = "https://jobs.ashbyhq.com/mosslabs/11111111-2222-3333-4444-555555555555"
+    jobs = [{"title": "Senior Rust Platform Engineer", "company": "", "source": "MyWeb3Jobs",
+             "url": "https://myweb3jobs.com/job/senior-rust-platform-engineer/", "location": ""},
+            {"title": "Senior Rust Platform Engineer", "company": "Moss Labs", "source": "ClawJobs",
+             "url": ad, "apply_url": ad, "location": "Remote"},
+            {"title": "Rust Compiler Engineer", "company": "Moss Labs", "source": "ClawJobs",
+             "url": "https://jobs.ashbyhq.com/mosslabs/22222222-2222-3333-4444-555555555555", "location": ""}]
+    monkeypatch.setattr(w, "SCRAPERS", [lambda: [dict(j) for j in jobs]])
+    _state(tmp_path, sources_catch_up_version=w.SOURCES_CATCH_UP_VERSION, patch_split_from="2026-12-24")
+    w.run(base_dir=tmp_path)
+    digest = (tmp_path / "jobs_digest_hugo.txt").read_text()
+    assert digest.count("Senior Rust Platform Engineer") == 1 and "Rust Compiler Engineer" in digest
+    assert "Moss Labs" in digest
+    seen = json.loads((tmp_path / "seen_jobs_hugo.json").read_text())
+    for job in jobs:                                   # every copy is remembered, so none comes later
+        assert w.make_seen_id(job["title"], job["company"], w.normalise_url(job["url"])) in seen

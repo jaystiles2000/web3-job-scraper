@@ -734,6 +734,7 @@ PURE_CRYPTO_SOURCES = {
     "SolanaJobs",           # jobs.solana.com — Solana Foundation board
     "Web3.career",          # web3.career — pure crypto agg
     "HashtagWeb3",          # hashtag.web3 aggregator
+    "ClawJobs",             # clawjobs.cc/crypto, where defi-jobs.xyz now leads (Dec 2026)
 }
 
 def is_web3_relevant(job: dict) -> bool:
@@ -1490,8 +1491,11 @@ def scrape_defi_jobs_xyz() -> list[dict]:
         if norm in seen_urls or not is_real_job(title, url) or is_intern(title):
             continue
         seen_urls.add(norm)
+        loc = item.get("location") or ""
+        if isinstance(loc, (list, tuple)):          # some jobs give a list of places
+            loc = ", ".join(str(x) for x in loc if x)
         job = {"title": title, "company": company, "url": url, "source": "ClawJobs",
-               "location": clean(str(item.get("location") or ""))}
+               "location": clean(str(loc))}
         if item.get("id"):
             # The same job's old link. Roles sent under it still count as seen.
             job["_former_url"] = f"https://defi-jobs.xyz/jobs/{item['id']}"
@@ -5001,6 +5005,16 @@ def run(reset: bool = False, dry_run: bool = False, base_dir: Path | None = None
                 candidates.append(job)
             if p["name"] == "hugo" and hugo_reads:
                 print(f"  Hugo catch-up: {hugo_reads} ad(s) read of roles only Jay had", file=sys.stderr)
+            if p["name"] == "hugo":
+                # One copy per role (Jay, 22 Dec 2026), as in Jay's feed: copies
+                # of a role from several sites, one perhaps with no company
+                # name, become one role (28 Dec: a role came twice in Hugo's
+                # catch-up file). Every copy's id is remembered as seen.
+                before = len(candidates)
+                candidates = dedupe_jay_jobs(candidates)
+                if before != len(candidates):
+                    print(f"  Hugo: {before - len(candidates)} copies joined to roles from other sites",
+                          file=sys.stderr)
 
         def mark_seen(job):
             for jid in job.get("_member_ids") or [job["_jid"]]:
