@@ -2230,11 +2230,12 @@ CRYPTO_COMPANIES_GREENHOUSE = [
     # Only companies confirmed working via JSON API
     # (companies that returned 0 and are already on Ashby have been removed)
     ("Fireblocks",      "fireblocks"),
-    ("Alchemy",         "alchemy"),
+    # Moved Dec 2026 (board audit, the new board links to the company's website): Alchemy is now on Ashby.
     ("BitGo",           "bitgo"),
     ("Gensyn",          "gensyn"),
     ("Aptos Labs",      "aptoslabs"),
-    ("Ava Labs",        "avalabs"),
+    # Moved Dec 2026 (board audit, the new board links to the company's website): Ava Labs is now on Ashby.
+    ("Ondo Finance",    "ondofinance"),       # moved from Ashby, Dec 2026
     ("LayerZero Labs",  "layerzerolabs"),
     ("Coinbase",        "coinbase"),
     ("Ripple",          "ripple"),
@@ -2291,7 +2292,7 @@ CRYPTO_COMPANIES_ASHBY = [
     ("Tools for Humanity",  "tools%20for%20humanity"),
     ("Paradigm",            "paradigm"),
     ("Talos",               "talos-trading"),
-    ("Ondo Finance",        "ondo-finance"),
+    # Moved Dec 2026 (board audit, the new board links to the company's website): Ondo Finance is now on Greenhouse.
     ("Blackbird",           "blackbird-labs-inc"),
     ("Privy",               "privy"),
     ("Turnkey",             "turnkey"),
@@ -2349,7 +2350,7 @@ CRYPTO_COMPANIES_ASHBY = [
     ("Sky / MakerDAO",      "makerdao"),
     ("Sui",                 "mystenlabs"),
     ("Eigen Labs",          "eigenlabs"),
-    ("Polygon Labs",        "polygontechnology"),
+    ("Polygon Labs",        "polygon-labs"),        # was "polygontechnology" until Dec 2026
     ("Risc Zero",           "riscolabs"),
     ("Linea (ConsenSys)",   "consensys"),
     ("Optimism",            "oplabs"),
@@ -2361,6 +2362,12 @@ CRYPTO_COMPANIES_ASHBY = [
     ("Toggl Crypto",        "togglcrypto"),
     ("Tally",               "tallyho"),
     ("Sui Foundation",      "suifoundation"),
+    # Moved here from Greenhouse and Lever, Dec 2026 (board audit, each new
+    # board links to the company's website).
+    ("Alchemy",             "alchemy"),
+    ("Ava Labs",            "ava-labs"),
+    ("Blockworks",          "blockworks"),
+    ("Kamino Finance",      "kamino"),
 ]
 
 # Lever-hosted careers boards. JSON API is public + simple.
@@ -2376,14 +2383,12 @@ CRYPTO_COMPANIES_LEVER = [
     ("Maple Finance",   "maple-finance"),
     # Removed Dec 2026: ("Basis Markets", "basis") is an advertising company.
     # --- Discovery pass May 2026
-    ("Helius",                "helius"),
+    # Helius and Squads left Lever. Their Ashby boards were already in the Ashby list.
     ("Jupiter Aggregator",    "jup"),
     ("Sanctum",               "sanctum"),
-    ("Squads",                "squads"),
     ("Triton One",            "triton-one"),
-    ("Blockworks",            "blockworks"),
+    # Moved Dec 2026 (board audit, the new board links to the company's website): Blockworks and Kamino Finance are now on Ashby.
     ("Marinade",              "marinade-finance"),
-    ("Kamino Finance",        "kamino"),
     ("Step Finance",          "step-finance"),
     ("Star Atlas",            "staratlas"),
     ("Aurory",                "aurorystudios"),
@@ -2804,7 +2809,7 @@ def scrape_workatastartup() -> list[dict]:
 
 
 # ---------------------------------------------------------------------------
-# New sources (Jay, 28 Dec 2026). The boards fixed on 29 Dec and the two job
+# New sources (Jay, 28 Dec 2026). The company job boards fixed in Dec and the two job
 # sites whose full ads can now be read bring roles that were already open.
 # On the first run that can read the Sheet, those go in one catch-up file per
 # feed (Jay's and Hugo's, with the usual Patch split) instead of the daily
@@ -2813,7 +2818,10 @@ def scrape_workatastartup() -> list[dict]:
 # ---------------------------------------------------------------------------
 
 SOURCES_CATCH_UP_VERSION = 1
-NEW_SOURCE_BOARDS: set[tuple[str, str]] = set()      # (job board, board name) fixed on 29 Dec
+NEW_SOURCE_BOARDS: set[tuple[str, str]] = {         # (job board, board name) fixed in Dec 2026
+    ("ashby", "alchemy"), ("ashby", "ava-labs"), ("greenhouse", "ondofinance"), ("ashby", "polygon-labs"),
+    ("ashby", "blockworks"), ("ashby", "kamino"),
+}
 NEW_SOURCE_SITES = {"ClawJobs", "MyWeb3Jobs"}
 CATCH_UP_FRESH_DAYS = 2
 CATCH_UP_MAX_DAYS = 90
@@ -5012,7 +5020,7 @@ def run(reset: bool = False, dry_run: bool = False, base_dir: Path | None = None
                       f"{n_old} over 3 months left out", file=sys.stderr)
                 if catch_up_roles:
                     lines = [f"📎 <b>Catch-up, {timestamp}</b>",
-                             f"<i>{len(catch_up_roles)} roles already open on the job boards fixed on 29 Dec "
+                             f"<i>{len(catch_up_roles)} roles already open on the company job boards the feed now reads again "
                              f"and on two job sites the feed can now read in full. Posted in the last 3 months, "
                              f"or with no date shown."
                              + (f" {n_old} older roles were left out." if n_old else "") + "</i>", ""]
@@ -5160,7 +5168,7 @@ def run(reset: bool = False, dry_run: bool = False, base_dir: Path | None = None
     jay_digest = out_dir / "jobs_digest.txt"
     notes = []
     if (out_dir / "catch_up_jay.txt").exists() and sources_catch_up_done:
-        notes.append("📎 Catch-up attached: roles already open on the job boards fixed on 29 Dec and on two "
+        notes.append("📎 Catch-up attached: roles already open on the company job boards the feed now reads again and on two "
                      "job sites the feed can now read in full, 3 months old at most. This comes once.")
     elif (out_dir / "catch_up_jay.txt").exists():
         notes.append("📎 Catch-up attached: every role at your Solana companies that has been open over "
