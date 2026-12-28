@@ -1,4 +1,6 @@
 """Two job sites the feed couldn't read (Jay, 28 Dec 2026). Made-up names only."""
+import sys
+from pathlib import Path
 import json
 
 import web3_job_scraper as w
@@ -139,3 +141,29 @@ def test_new_sources_catch_up_file_once_on_a_day_the_sheet_is_read(web, tmp_path
     w.run(base_dir=tmp_path)
     assert "No new jobs" in (tmp_path / "jobs_digest.txt").read_text()
     assert not (tmp_path / "catch_up_jay.txt").exists()
+
+
+# The board audit's website check (Jay, 28 Dec 2026): a new board must link
+# back to the company's own website before the feed uses it.
+
+def _audit():
+    sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "tools"))
+    import audit_boards
+    return audit_boards
+
+
+def test_a_new_board_must_link_to_the_companys_website(monkeypatch):
+    a = _audit()
+    sites = {"nova": {"nova.xyz"}, "kite": {"kite.io"}}
+    owners = {"nova-labs": ("Nova", "https://www.nova.xyz/"), "kite": ("Kite", "https://kitepay.com"),
+              "quill": ("Quill", ""), "wren": ("Wren", "https://wren.xyz")}
+    monkeypatch.setattr(a, "owner_parts", lambda kind, slug: owners[slug])
+    monkeypatch.setattr(a, "final_site", lambda d: "")
+    assert a.website_check("Nova Labs", "ashby", "nova-labs", sites)[0] is True
+    ok, why = a.website_check("Kite", "ashby", "kite", sites)
+    assert ok is False and "kite.io" in why                       # another company's website
+    assert a.website_check("Quill", "lever", "quill", sites)[0] is False      # no website shown
+    assert a.website_check("Wren", "ashby", "wren", sites)[0] is True         # not listed, but carries its name
+    monkeypatch.setattr(a, "final_site", lambda d: "kitepay.com" if d == "kite.io" else "")
+    ok, why = a.website_check("Kite", "ashby", "kite", sites)
+    assert ok is True and "now goes" in why                       # the listed website moved there

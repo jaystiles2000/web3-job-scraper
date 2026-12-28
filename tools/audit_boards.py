@@ -200,19 +200,20 @@ def ads_mention_crypto(kind: str, company: str, slug: str, sample: int = 3) -> b
     return False
 
 
-def company_websites(getro_boards=None) -> dict[str, str]:
-    """Each company's own website as the Getro job boards list it
-    (normalised name -> domain). The check that a new board is the right
-    company's compares against this (Jay, 28 Dec 2026)."""
+def company_websites(getro_boards=None) -> dict[str, set[str]]:
+    """Each company's own websites as the Getro job boards list them
+    (normalised name -> domains, as two boards can list different ones).
+    The check that a new board is the right company's compares against
+    this (Jay, 28 Dec 2026)."""
     try:
         companies, _ = d.board_index(getro_boards)
     except Exception as e:  # noqa: BLE001
         print(f"  [WARN] job board company list: {type(e).__name__}", file=sys.stderr)
         return {}
-    out: dict[str, str] = {}
+    out: dict[str, set[str]] = {}
     for c in companies:
         if c.domain:
-            out.setdefault(cn.normalise_company(c.name), _site(c.domain))
+            out.setdefault(cn.normalise_company(c.name), set()).add(_site(c.domain))
     return out
 
 
@@ -226,17 +227,38 @@ def same_site(a: str, b: str) -> bool:
     return bool(a and b) and (a == b or a.endswith("." + b) or b.endswith("." + a))
 
 
+_FINAL: dict[str, str] = {}
+
+
+def final_site(domain: str) -> str:
+    """Where a website ends up after its redirects ("" when it can't be reached)."""
+    if domain not in _FINAL:
+        try:
+            r = requests.get(f"https://{domain}", timeout=20, allow_redirects=True,
+                             headers={"User-Agent": "Mozilla/5.0"})
+            _FINAL[domain] = _site(r.url)
+        except requests.RequestException:
+            _FINAL[domain] = ""
+    return _FINAL[domain]
+
+
 def website_check(company: str, kind: str, slug: str, sites: dict) -> tuple[bool, str]:
     """Does the new board link back to the company's own website?"""
     _, site = owner_parts(kind, slug)
     board_site = _site(site) if site else ""
-    known = sites.get(cn.normalise_company(company), "")
+    known = sites.get(cn.normalise_company(company)) or set()
+    if isinstance(known, str):
+        known = {known}
     if not board_site:
         return False, "the board shows no website, so it can't be checked"
     if known:
-        if same_site(board_site, known):
+        if any(same_site(board_site, k) for k in known):
             return True, f"it links to {board_site}, the company's website on the job boards"
-        return False, f"it links to {board_site}, but the job boards list {known} for the company"
+        moved = next((k for k in sorted(known) if same_site(board_site, final_site(k))), "")
+        if moved:
+            return True, f"it links to {board_site}, where {moved} (the company's website on the job boards) now goes"
+        return False, (f"it links to {board_site}, but the job boards list {' and '.join(sorted(known))} "
+                       "for the company")
     if names_match(company, "", site):
         return True, f"it links to {board_site}, which carries the company's name"
     return False, f"it links to {board_site}, which doesn't look like the company's website"
@@ -270,7 +292,16 @@ def diagnose(kind: str, company: str, slug: str, boards: dict, hosts: dict, site
     state, count = board_status(kind, slug)
     out = {"kind": kind, "company": company, "slug": slug, "state": state, "count": count}
     if state == FOUND and count:
-        return out          # the board has jobs, the feed's reader got none
+        # The board's feed lists jobs but the feed's reader got none. Either
+        # its public page is gone (an old board whose feed still lists old
+        # ads), or every ad is one the feed skips (intern, campus, general).
+        page = BOARD_PAGE.get(kind, "").format(slug=slug)
+        try:
+            gone = bool(page) and requests.get(page, timeout=20).status_code == 404
+        except requests.RequestException:
+            gone = False
+        out["why_none"] = "page gone" if gone else "all skipped"
+        return out
     cand = find_candidate(kind, company, slug, boards)
     if cand:
         ok, note = website_check(company, cand[0], cand[1], sites or {})
@@ -282,21 +313,24 @@ def diagnose(kind: str, company: str, slug: str, boards: dict, hosts: dict, site
     return out
 
 
+BOARD_PAGE = {"ashby": "https://jobs.ashbyhq.com/{slug}", "lever": "https://jobs.lever.co/{slug}"}
+
 GROUPS = [
     ("1. Wrong or moved name, fixed (the new board links to the company's website)", lambda x: "suggest" in x),
     ("1. Wrong or moved name, NOT fixed (the website check failed, check by hand)", lambda x: "maybe" in x),
     ("2. No longer hiring there (no such board, and no other board found)",
-     lambda x: x["state"] != FOUND and not {"suggest", "maybe"} & set(x)),
+     lambda x: (x["state"] != FOUND or x.get("why_none") == "page gone") and not {"suggest", "maybe"} & set(x)),
     ("3. Working, no open roles right now (kept)",
-     lambda x: x["state"] == FOUND and not x["count"] and not {"suggest", "maybe"} & set(x)),
-    ("Board has jobs but the feed's reader got none", lambda x: x["state"] == FOUND and x["count"]),
+     lambda x: x["state"] == FOUND and x.get("why_none") != "page gone" and not {"suggest", "maybe"} & set(x)),
 ]
 
 
 def dead_line(r: dict) -> str:
     head = f"  {r['company']} ({r['kind']} '{r['slug']}')"
-    if r["state"] == FOUND and r["count"]:
-        return f"{head}: the board has {r['count']} jobs but the feed's reader got none"
+    if r.get("why_none") == "page gone":
+        return f"{head}: its page is gone, though its job feed still lists {r['count']} old ads."
+    if r.get("why_none") == "all skipped":
+        return f"{head}: {r['count']} ads, all ones the feed skips (intern, campus or general applications)."
     was = {FOUND: "board there, no openings", MISSING: "no such board"}.get(r["state"], "the job board didn't answer")
     for key, verb in (("suggest", "Now"), ("maybe", "Maybe")):
         if key in r:
