@@ -31,8 +31,10 @@ from urllib.parse import urlparse
 import requests
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "bd-watcher"))
 
 import company_names as cn  # noqa: E402
+import discovery as d  # noqa: E402
 import web3_job_scraper as w  # noqa: E402
 
 SAMPLE_ADS = 5
@@ -198,18 +200,59 @@ def ads_mention_crypto(kind: str, company: str, slug: str, sample: int = 3) -> b
     return False
 
 
-def diagnose(kind: str, company: str, slug: str, boards: dict, hosts: dict) -> dict:
-    """What happened to a board with no jobs, and where the company went."""
-    state, count = board_status(kind, slug)
-    out = {"kind": kind, "company": company, "slug": slug, "state": state, "count": count}
-    if state == FOUND:
-        return out          # there, with no openings (or the feed's reader can't see them)
+def company_websites(getro_boards=None) -> dict[str, str]:
+    """Each company's own website as the Getro job boards list it
+    (normalised name -> domain). The check that a new board is the right
+    company's compares against this (Jay, 28 Dec 2026)."""
+    try:
+        companies, _ = d.board_index(getro_boards)
+    except Exception as e:  # noqa: BLE001
+        print(f"  [WARN] job board company list: {type(e).__name__}", file=sys.stderr)
+        return {}
+    out: dict[str, str] = {}
+    for c in companies:
+        if c.domain:
+            out.setdefault(cn.normalise_company(c.name), _site(c.domain))
+    return out
+
+
+def _site(url_or_host: str) -> str:
+    host = urlparse(url_or_host if "//" in url_or_host else f"//{url_or_host}").netloc.lower()
+    return host.removeprefix("www.")
+
+
+def same_site(a: str, b: str) -> bool:
+    a, b = _site(a), _site(b)
+    return bool(a and b) and (a == b or a.endswith("." + b) or b.endswith("." + a))
+
+
+def website_check(company: str, kind: str, slug: str, sites: dict) -> tuple[bool, str]:
+    """Does the new board link back to the company's own website?"""
+    _, site = owner_parts(kind, slug)
+    board_site = _site(site) if site else ""
+    known = sites.get(cn.normalise_company(company), "")
+    if not board_site:
+        return False, "the board shows no website, so it can't be checked"
+    if known:
+        if same_site(board_site, known):
+            return True, f"it links to {board_site}, the company's website on the job boards"
+        return False, f"it links to {board_site}, but the job boards list {known} for the company"
+    if names_match(company, "", site):
+        return True, f"it links to {board_site}, which carries the company's name"
+    return False, f"it links to {board_site}, which doesn't look like the company's website"
+
+
+def find_candidate(kind: str, company: str, slug: str, boards: dict):
+    """A board with open roles that is probably the company's: one its
+    apply links point to, else a spelling of its name whose board shows the
+    company's name and whose ads are about crypto."""
     key = cn.normalise_company(company)
     for (k, b), n in (boards.get(key) or Counter()).most_common():
+        if (k, b.lower()) == (kind, slug.lower()):
+            continue
         st, c = board_status(k, b)
         if st == FOUND and c:
-            out["suggest"] = (k, b, c, f"the apply links on the Getro job boards ({n})")
-            return out
+            return k, b, c, f"the company's apply links on the Getro job boards ({n})"
     for v in name_variants(company, slug):
         for k in KINDS:
             st, c = board_status(k, v)
@@ -217,34 +260,51 @@ def diagnose(kind: str, company: str, slug: str, boards: dict, hosts: dict) -> d
                 continue
             name, site = owner_parts(k, v)
             if names_match(company, name, site) and ads_mention_crypto(k, company, v):
-                out["suggest"] = (k, v, c, f"a guess at the name, and the board says '{name[:40] or site}'")
-                return out
-            why = [] if names_match(company, name, site) else ["another name"]
-            if not ads_mention_crypto(k, company, v):
-                why.append("its ads don't mention crypto")
-            out.setdefault("maybe", (k, v, c, f"'{name[:40] or urlparse(site).netloc}'"
-                                     + (f" ({', '.join(why)})" if why else "")))
+                return k, v, c, "a spelling of its name"
+    return None
+
+
+def diagnose(kind: str, company: str, slug: str, boards: dict, hosts: dict, sites: dict | None = None) -> dict:
+    """What happened to a board with no jobs: moved (and where), no longer
+    used, or still there with no open roles."""
+    state, count = board_status(kind, slug)
+    out = {"kind": kind, "company": company, "slug": slug, "state": state, "count": count}
+    if state == FOUND and count:
+        return out          # the board has jobs, the feed's reader got none
+    cand = find_candidate(kind, company, slug, boards)
+    if cand:
+        ok, note = website_check(company, cand[0], cand[1], sites or {})
+        out["suggest" if ok else "maybe"] = (*cand, note)
+        return out
+    key = cn.normalise_company(company)
     if hosts.get(key):
         out["elsewhere"] = ", ".join(h for h, _ in hosts[key].most_common(2))
     return out
 
 
+GROUPS = [
+    ("1. Wrong or moved name, fixed (the new board links to the company's website)", lambda x: "suggest" in x),
+    ("1. Wrong or moved name, NOT fixed (the website check failed, check by hand)", lambda x: "maybe" in x),
+    ("2. No longer hiring there (no such board, and no other board found)",
+     lambda x: x["state"] != FOUND and not {"suggest", "maybe"} & set(x)),
+    ("3. Working, no open roles right now (kept)",
+     lambda x: x["state"] == FOUND and not x["count"] and not {"suggest", "maybe"} & set(x)),
+    ("Board has jobs but the feed's reader got none", lambda x: x["state"] == FOUND and x["count"]),
+]
+
+
 def dead_line(r: dict) -> str:
     head = f"  {r['company']} ({r['kind']} '{r['slug']}')"
-    if r["state"] == FOUND:
-        if r["count"]:
-            return f"{head}: the board has {r['count']} jobs but the feed's reader got none"
-        return f"{head}: the board is there, no openings right now. Keep."
-    what = "no such board" if r["state"] == MISSING else "the job board didn't answer"
-    if "suggest" in r:
-        k, b, c, why = r["suggest"]
-        return f"{head}: {what}. Use {k} '{b}' ({c} jobs), found from {why}."
-    if "maybe" in r:
-        k, b, c, name = r["maybe"]
-        return f"{head}: {what}. Maybe {k} '{b}' ({c} jobs), but the board says {name}. Check by hand."
+    if r["state"] == FOUND and r["count"]:
+        return f"{head}: the board has {r['count']} jobs but the feed's reader got none"
+    was = {FOUND: "board there, no openings", MISSING: "no such board"}.get(r["state"], "the job board didn't answer")
+    for key, verb in (("suggest", "Now"), ("maybe", "Maybe")):
+        if key in r:
+            k, b, c, why, note = r[key]
+            return f"{head}: {was}. {verb} {k} '{b}' ({c} jobs), found from {why}. {note[0].upper()}{note[1:]}."
     if "elsewhere" in r:
-        return f"{head}: {what}. Its apply links go to {r['elsewhere']}, not a board the feed reads."
-    return f"{head}: {what}. No board found anywhere."
+        return f"{head}: {was}. Its apply links go to {r['elsewhere']}, not a board the feed reads."
+    return f"{head}: {was}."
 
 
 def audit_board(kind: str, company: str, slug: str) -> dict:
@@ -299,15 +359,12 @@ def main() -> int:
     print(f"\nNo jobs listed right now ({len(empty)}). Is the board still there, or did it move?")
     if empty:
         boards, hosts = apply_link_boards()
-        dead = [diagnose(r["kind"], r["company"], r["slug"], boards, hosts) for r in empty]
-        groups = [("Moved, with a suggested board", lambda d: "suggest" in d),
-                  ("Gone, maybe found, check by hand", lambda d: "maybe" in d and "suggest" not in d),
-                  ("Gone, no board found", lambda d: d["state"] != FOUND and "suggest" not in d and "maybe" not in d),
-                  ("Still there", lambda d: d["state"] == FOUND)]
-        for title, test in groups:
-            rows = [d for d in dead if test(d)]
+        sites = company_websites()
+        dead = [diagnose(r["kind"], r["company"], r["slug"], boards, hosts, sites) for r in empty]
+        for title, test in GROUPS:
+            rows = [x for x in dead if test(x)]
             print(f"\n  {title} ({len(rows)}):")
-            print("\n".join(dead_line(d) for d in rows) or "    none")
+            print("\n".join(dead_line(x) for x in rows) or "    none")
     else:
         print("  none")
     print(f"\nLook fine ({len(ok)}):")
