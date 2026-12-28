@@ -1449,32 +1449,58 @@ def scrape_venturecapitalcareers() -> list[dict]:
     return jobs
 
 
+CLAWJOBS_URL = "https://clawjobs.cc/crypto"
+_SSR_DATA_MARK = "window.__SSR_DATA__="
+
+
+def _ssr_data(page_html: str):
+    """The page data a clawjobs.cc page carries (window.__SSR_DATA__), or None."""
+    i = (page_html or "").find(_SSR_DATA_MARK)
+    if i < 0:
+        return None
+    try:
+        data, _ = json.JSONDecoder().raw_decode(page_html[i + len(_SSR_DATA_MARK):])
+    except ValueError:
+        return None
+    return data if isinstance(data, dict) else None
+
+
 def scrape_defi_jobs_xyz() -> list[dict]:
-    """DeFi-jobs.xyz niche board."""
+    """defi-jobs.xyz has redirected every link to clawjobs.cc since Dec 2026,
+    so the old reader's links all led to the same page and no ad could be
+    read (Jay, 28 Dec 2026). Its crypto page carries each job's company and
+    original ad link in its page data, so both are taken from there."""
+    r = get(CLAWJOBS_URL)
+    if not r:
+        return []
+    data = _ssr_data(r.text) or {}
+    listing = (data.get("jobsResponse") or {}).get("jobs") or []
     jobs, seen_urls = [], set()
-    for feed_url in ["https://defi-jobs.xyz/feed/", "https://defi-jobs.xyz/rss"]:
-        feed = feedparser.parse(feed_url)
-        if feed.entries:
-            for e in feed.entries:
-                title = clean(e.title)
-                norm = normalise_url(e.link)
-                if norm in seen_urls: continue
-                seen_urls.add(norm)
-                if is_real_job(title, e.link) and not is_intern(title):
-                    jobs.append({"title": title, "company": "", "url": e.link, "source": "DeFiJobsXYZ"})
-            if jobs: return jobs
-    r = get("https://defi-jobs.xyz")
-    if not r: return jobs
-    for a in soup(r).select("a[href*='/job/'], a[href*='/jobs/']"):
-        title = clean(a.get_text())
-        href = a.get("href", "")
-        if not href.startswith("http"):
-            href = "https://defi-jobs.xyz" + href
-        norm = normalise_url(href)
-        if norm in seen_urls: continue
+    for item in listing:
+        if not isinstance(item, dict) or item.get("is_active") is False:
+            continue
+        title = clean(str(item.get("title") or ""))
+        company = clean_company(str(item.get("company_name") or ""))
+        ad = str(item.get("url") or "")
+        page = f"https://clawjobs.cc/jobs/{item.get('id')}" if item.get("id") else ""
+        url = ad if ad.startswith("http") else page
+        if not url:
+            continue
+        norm = normalise_url(url)
+        if norm in seen_urls or not is_real_job(title, url) or is_intern(title):
+            continue
         seen_urls.add(norm)
-        if is_real_job(title, href) and not is_intern(title):
-            jobs.append({"title": title, "company": "", "url": href, "source": "DeFiJobsXYZ"})
+        job = {"title": title, "company": company, "url": url, "source": "ClawJobs",
+               "location": clean(str(item.get("location") or ""))}
+        if item.get("id"):
+            # The same job's old link. Roles sent under it still count as seen.
+            job["_former_url"] = f"https://defi-jobs.xyz/jobs/{item['id']}"
+        if ad.startswith("http"):
+            job["apply_url"] = ad
+        posted = _to_iso_date(item.get("created_at"))
+        if posted:
+            job["posted_at"] = posted
+        jobs.append(job)
     return jobs
 
 
@@ -3341,7 +3367,7 @@ JAY_CRYPTO_BOARD_SOURCES = {
     "Jump Crypto", "Polychain", "CoinFund", "Electric Capital", "Dragonfly",
     "Blockchain Association",
     # Crypto-only job sites
-    "DeFiJobsXYZ", "Remote3", "CryptoJobs.com", "Crypto.jobs", "CryptoJobsHub",
+    "DeFiJobsXYZ", "ClawJobs", "Remote3", "CryptoJobs.com", "Crypto.jobs", "CryptoJobsHub",
     "Jobstash", "StablecoinJobs",
     # The BD watcher (bd-watcher/watch.py) only reads companies Jay chose
     # as crypto targets or clients, so the company itself is crypto. The
@@ -3609,7 +3635,7 @@ JAY_FETCH_STATS = {"fetches": 0, "read": 0, "failed": 0, "over_budget": 0,
 _GETRO_JOB_URL_RE = re.compile(r"/companies/[^/]+/jobs/\d+")
 _DESC_CONTAINER_RE = re.compile(
     r"job[-_]?description|description__text|show-more-less-html|posting[-_]?(?:body|description)"
-    r"|job[-_]?(?:body|details|content)|^description$",
+    r"|job[-_]?(?:body|details|content)|(?:^|\s)content[-_]description(?:\s|$)|^description$",
     re.IGNORECASE,
 )
 _BOT_CHECK_RE = re.compile(
@@ -3837,6 +3863,11 @@ def _html_to_text(s: str) -> str:
     return _strip_html(html.unescape(s or ""))
 
 
+# Sites whose ad pages name the company only in the page title
+# ("Senior Engineer at Example - Web3 Jobs").
+_PAGE_TITLE_COMPANY = {"myweb3jobs.com": re.compile(r"\bat (.+?) - Web3 Jobs\s*$")}
+
+
 def _read_page(url: str) -> tuple[str, dict]:
     """Read an aggregator or careers page. Prefers, in order: the company's
     own ATS ad linked from an Apply button, the page's JobPosting data, then
@@ -3890,6 +3921,11 @@ def _read_page(url: str) -> tuple[str, dict]:
             txt = clean(el.get_text(" "))
             if len(txt) > len(best):
                 best = txt
+    host = urlparse(url).netloc.lower().removeprefix("www.")
+    if best and host in _PAGE_TITLE_COMPANY and page.title and "company" not in info:
+        m = _PAGE_TITLE_COMPANY[host].search(clean(page.title.get_text()))
+        if m:
+            info["company"] = clean(m.group(1))
     if not best:
         title = clean(page.title.get_text()) if page.title else ""
         classes = sorted({c for el in page.find_all(True, attrs={"class": True}) for c in el.get("class") or []
@@ -4760,7 +4796,10 @@ def run(reset: bool = False, dry_run: bool = False, base_dir: Path | None = None
 
             # Attach a stable id so profile loops below can dedup cheaply
             job["_jid"] = make_seen_id(job["title"], job.get("company", ""), norm)
-            job["_alt_jids"] = sorted({make_seen_id(job["title"], c, norm) for c in old_names} - {job["_jid"]})
+            alt = {make_seen_id(job["title"], c, norm) for c in old_names}
+            if job.get("_former_url"):
+                alt.add(make_seen_id(job["title"], "", normalise_url(job["_former_url"])))
+            job["_alt_jids"] = sorted(alt - {job["_jid"]})
             all_jobs.append(job)
             accepted += 1
 
