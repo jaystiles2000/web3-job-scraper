@@ -472,6 +472,7 @@ COMPANY_NAME_FIXES = {
     "cruxclimate": "Crux Climate",
     "opensea": "OpenSea",
     "eigen labs": "EigenLayer",
+    "kraken bitcoin": "Kraken",          # ClawJobs' name for Kraken
     "m0dbathenextthingltd": "M^0 Labs",
     "blackbird labs inc": "Blackbird",
     "blackbird-labs-inc": "Blackbird",
@@ -734,6 +735,7 @@ PURE_CRYPTO_SOURCES = {
     "SolanaJobs",           # jobs.solana.com — Solana Foundation board
     "Web3.career",          # web3.career — pure crypto agg
     "HashtagWeb3",          # hashtag.web3 aggregator
+    "ClawJobs",             # clawjobs.cc/crypto, where defi-jobs.xyz now leads (Dec 2026)
 }
 
 def is_web3_relevant(job: dict) -> bool:
@@ -1449,32 +1451,61 @@ def scrape_venturecapitalcareers() -> list[dict]:
     return jobs
 
 
+CLAWJOBS_URL = "https://clawjobs.cc/crypto"
+_SSR_DATA_MARK = "window.__SSR_DATA__="
+
+
+def _ssr_data(page_html: str):
+    """The page data a clawjobs.cc page carries (window.__SSR_DATA__), or None."""
+    i = (page_html or "").find(_SSR_DATA_MARK)
+    if i < 0:
+        return None
+    try:
+        data, _ = json.JSONDecoder().raw_decode(page_html[i + len(_SSR_DATA_MARK):])
+    except ValueError:
+        return None
+    return data if isinstance(data, dict) else None
+
+
 def scrape_defi_jobs_xyz() -> list[dict]:
-    """DeFi-jobs.xyz niche board."""
+    """defi-jobs.xyz has redirected every link to clawjobs.cc since Dec 2026,
+    so the old reader's links all led to the same page and no ad could be
+    read (Jay, 28 Dec 2026). Its crypto page carries each job's company and
+    original ad link in its page data, so both are taken from there."""
+    r = get(CLAWJOBS_URL)
+    if not r:
+        return []
+    data = _ssr_data(r.text) or {}
+    listing = (data.get("jobsResponse") or {}).get("jobs") or []
     jobs, seen_urls = [], set()
-    for feed_url in ["https://defi-jobs.xyz/feed/", "https://defi-jobs.xyz/rss"]:
-        feed = feedparser.parse(feed_url)
-        if feed.entries:
-            for e in feed.entries:
-                title = clean(e.title)
-                norm = normalise_url(e.link)
-                if norm in seen_urls: continue
-                seen_urls.add(norm)
-                if is_real_job(title, e.link) and not is_intern(title):
-                    jobs.append({"title": title, "company": "", "url": e.link, "source": "DeFiJobsXYZ"})
-            if jobs: return jobs
-    r = get("https://defi-jobs.xyz")
-    if not r: return jobs
-    for a in soup(r).select("a[href*='/job/'], a[href*='/jobs/']"):
-        title = clean(a.get_text())
-        href = a.get("href", "")
-        if not href.startswith("http"):
-            href = "https://defi-jobs.xyz" + href
-        norm = normalise_url(href)
-        if norm in seen_urls: continue
+    for item in listing:
+        if not isinstance(item, dict) or item.get("is_active") is False:
+            continue
+        title = clean(str(item.get("title") or ""))
+        company = clean_company(str(item.get("company_name") or ""))
+        ad = str(item.get("url") or "")
+        page = f"https://clawjobs.cc/jobs/{item.get('id')}" if item.get("id") else ""
+        url = ad if ad.startswith("http") else page
+        if not url:
+            continue
+        norm = normalise_url(url)
+        if norm in seen_urls or not is_real_job(title, url) or is_intern(title):
+            continue
         seen_urls.add(norm)
-        if is_real_job(title, href) and not is_intern(title):
-            jobs.append({"title": title, "company": "", "url": href, "source": "DeFiJobsXYZ"})
+        loc = item.get("location") or ""
+        if isinstance(loc, (list, tuple)):          # some jobs give a list of places
+            loc = ", ".join(str(x) for x in loc if x)
+        job = {"title": title, "company": company, "url": url, "source": "ClawJobs",
+               "location": clean(str(loc))}
+        if item.get("id"):
+            # The same job's old link. Roles sent under it still count as seen.
+            job["_former_url"] = f"https://defi-jobs.xyz/jobs/{item['id']}"
+        if ad.startswith("http"):
+            job["apply_url"] = ad
+        posted = _to_iso_date(item.get("created_at"))
+        if posted:
+            job["posted_at"] = posted
+        jobs.append(job)
     return jobs
 
 
@@ -2204,11 +2235,12 @@ CRYPTO_COMPANIES_GREENHOUSE = [
     # Only companies confirmed working via JSON API
     # (companies that returned 0 and are already on Ashby have been removed)
     ("Fireblocks",      "fireblocks"),
-    ("Alchemy",         "alchemy"),
+    # Moved Dec 2026 (board audit, the new board links to the company's website): Alchemy is now on Ashby.
     ("BitGo",           "bitgo"),
     ("Gensyn",          "gensyn"),
     ("Aptos Labs",      "aptoslabs"),
-    ("Ava Labs",        "avalabs"),
+    # Moved Dec 2026 (board audit, the new board links to the company's website): Ava Labs is now on Ashby.
+    ("Ondo Finance",    "ondofinance"),       # moved from Ashby, Dec 2026
     ("LayerZero Labs",  "layerzerolabs"),
     ("Coinbase",        "coinbase"),
     ("Ripple",          "ripple"),
@@ -2234,7 +2266,7 @@ CRYPTO_COMPANIES_GREENHOUSE = [
     ("Glow Wallet",         "glow"),
     ("Casa",                "casa"),
     ("Blueshift",           "blueshift"),
-    ("Orca",                "orca"),
+    # Moved Dec 2026: ("Orca", "orca") is empty here. Orca is on Ashby now.
     # Removed: Lighthouse Solana — slug 'lighthouse' on Greenhouse returns
     # ~50 jobs from an unrelated SaaS (Lighthouse Health or similar). The
     # actual Solana Lighthouse doesn't appear to host a public Greenhouse
@@ -2265,7 +2297,7 @@ CRYPTO_COMPANIES_ASHBY = [
     ("Tools for Humanity",  "tools%20for%20humanity"),
     ("Paradigm",            "paradigm"),
     ("Talos",               "talos-trading"),
-    ("Ondo Finance",        "ondo-finance"),
+    # Moved Dec 2026 (board audit, the new board links to the company's website): Ondo Finance is now on Greenhouse.
     ("Blackbird",           "blackbird-labs-inc"),
     ("Privy",               "privy"),
     ("Turnkey",             "turnkey"),
@@ -2318,12 +2350,13 @@ CRYPTO_COMPANIES_ASHBY = [
     ("Drift Protocol",      "drift"),
     ("Tensor",              "tensor"),
     ("Pyth Network Labs",   "pythdataassociation"),
-    ("Wormhole",            "wormholefoundation"),
+    ("Wormhole",            "wormholelabs"),        # was "wormholefoundation" until Dec 2026
     ("Hivemapper",          "hivemapper"),
     ("Sky / MakerDAO",      "makerdao"),
     ("Sui",                 "mystenlabs"),
-    ("Eigen Labs",          "eigenlabs"),
-    ("Polygon Labs",        "polygontechnology"),
+    # Removed Dec 2026: ("Eigen Labs", "eigenlabs") is gone. Its board,
+    # "eigen-labs", is already read above as EigenLayer.
+    ("Polygon Labs",        "polygon-labs"),        # was "polygontechnology" until Dec 2026
     ("Risc Zero",           "riscolabs"),
     ("Linea (ConsenSys)",   "consensys"),
     ("Optimism",            "oplabs"),
@@ -2335,6 +2368,13 @@ CRYPTO_COMPANIES_ASHBY = [
     ("Toggl Crypto",        "togglcrypto"),
     ("Tally",               "tallyho"),
     ("Sui Foundation",      "suifoundation"),
+    # Moved here from Greenhouse and Lever, Dec 2026 (board audit, each new
+    # board links to the company's website).
+    ("Alchemy",             "alchemy"),
+    ("Ava Labs",            "ava-labs"),
+    ("Blockworks",          "blockworks"),
+    ("Kamino Finance",      "kamino"),
+    ("Orca",                "orca"),
 ]
 
 # Lever-hosted careers boards. JSON API is public + simple.
@@ -2350,14 +2390,12 @@ CRYPTO_COMPANIES_LEVER = [
     ("Maple Finance",   "maple-finance"),
     # Removed Dec 2026: ("Basis Markets", "basis") is an advertising company.
     # --- Discovery pass May 2026
-    ("Helius",                "helius"),
+    # Helius and Squads left Lever. Their Ashby boards were already in the Ashby list.
     ("Jupiter Aggregator",    "jup"),
     ("Sanctum",               "sanctum"),
-    ("Squads",                "squads"),
     ("Triton One",            "triton-one"),
-    ("Blockworks",            "blockworks"),
+    # Moved Dec 2026 (board audit, the new board links to the company's website): Blockworks and Kamino Finance are now on Ashby.
     ("Marinade",              "marinade-finance"),
-    ("Kamino Finance",        "kamino"),
     ("Step Finance",          "step-finance"),
     ("Star Atlas",            "staratlas"),
     ("Aurory",                "aurorystudios"),
@@ -2777,6 +2815,49 @@ def scrape_workatastartup() -> list[dict]:
     return jobs
 
 
+# ---------------------------------------------------------------------------
+# New sources (Jay, 28 Dec 2026). The company job boards fixed in Dec and the two job
+# sites whose full ads can now be read bring roles that were already open.
+# On the first run that can read the Sheet, those go in one catch-up file per
+# feed (Jay's and Hugo's, with the usual Patch split) instead of the daily
+# message: 3 months old at most, older ones counted in the file, never sent.
+# Roles first posted in the last 2 days go in the daily message as normal.
+# ---------------------------------------------------------------------------
+
+SOURCES_CATCH_UP_VERSION = 1
+NEW_SOURCE_BOARDS: set[tuple[str, str]] = {         # (job board, board name) fixed in Dec 2026
+    ("ashby", "alchemy"), ("ashby", "ava-labs"), ("greenhouse", "ondofinance"), ("ashby", "polygon-labs"),
+    ("ashby", "blockworks"), ("ashby", "kamino"), ("ashby", "orca"), ("ashby", "wormholelabs"),
+}
+NEW_SOURCE_SITES = {"ClawJobs", "MyWeb3Jobs"}
+CATCH_UP_FRESH_DAYS = 2
+CATCH_UP_MAX_DAYS = 90
+JAY_OLD_NEW_SOURCE: list[str] = []      # roles from new sources Jay's selection hid as over 3 months
+
+
+def _flag_new_source(jobs: list[dict], kind: str, slug: str) -> None:
+    if (kind, slug) in NEW_SOURCE_BOARDS:
+        for job in jobs:
+            job["_new_source"] = True
+
+
+def split_new_source_catch_up(candidates: list[dict], today: str) -> tuple[list[dict], list[dict], list[dict]]:
+    """(the rest, catch-up roles, roles left out as over 3 months old).
+    A role is in the catch-up when a copy came from a new source and it
+    wasn't first posted in the last CATCH_UP_FRESH_DAYS days."""
+    rest, catch_up, too_old = [], [], []
+    for job in candidates:
+        posted = job.get("posted_at") or ""
+        age = _days_between(posted[:10], today) if posted else None
+        if not job.get("_new_source") or (age is not None and age <= CATCH_UP_FRESH_DAYS):
+            rest.append(job)
+        elif age is not None and age > CATCH_UP_MAX_DAYS:
+            too_old.append(job)
+        else:
+            catch_up.append(job)
+    return rest, catch_up, too_old
+
+
 def scrape_direct_companies() -> list[dict]:
     """Scrape all known crypto company job boards directly."""
     all_jobs = []
@@ -2786,6 +2867,7 @@ def scrape_direct_companies() -> list[dict]:
     for company, slug in CRYPTO_COMPANIES_GREENHOUSE:
         try:
             jobs = scrape_company_greenhouse(company, slug)
+            _flag_new_source(jobs, "greenhouse", slug)
             all_jobs.extend(jobs)
         except Exception as e:
             print(f"  [WARN] {company}: {e}", file=sys.stderr)
@@ -2794,6 +2876,7 @@ def scrape_direct_companies() -> list[dict]:
     for company, slug in CRYPTO_COMPANIES_ASHBY:
         try:
             jobs = scrape_company_ashby(company, slug)
+            _flag_new_source(jobs, "ashby", slug)
             all_jobs.extend(jobs)
         except Exception as e:
             print(f"  [WARN] {company}: {e}", file=sys.stderr)
@@ -2802,6 +2885,7 @@ def scrape_direct_companies() -> list[dict]:
     for company, slug in CRYPTO_COMPANIES_LEVER:
         try:
             jobs = scrape_company_lever(company, slug)
+            _flag_new_source(jobs, "lever", slug)
             all_jobs.extend(jobs)
         except Exception as e:
             print(f"  [WARN] {company}: {e}", file=sys.stderr)
@@ -3341,7 +3425,7 @@ JAY_CRYPTO_BOARD_SOURCES = {
     "Jump Crypto", "Polychain", "CoinFund", "Electric Capital", "Dragonfly",
     "Blockchain Association",
     # Crypto-only job sites
-    "DeFiJobsXYZ", "Remote3", "CryptoJobs.com", "Crypto.jobs", "CryptoJobsHub",
+    "DeFiJobsXYZ", "ClawJobs", "Remote3", "CryptoJobs.com", "Crypto.jobs", "CryptoJobsHub",
     "Jobstash", "StablecoinJobs",
     # The BD watcher (bd-watcher/watch.py) only reads companies Jay chose
     # as crypto targets or clients, so the company itself is crypto. The
@@ -3609,7 +3693,7 @@ JAY_FETCH_STATS = {"fetches": 0, "read": 0, "failed": 0, "over_budget": 0,
 _GETRO_JOB_URL_RE = re.compile(r"/companies/[^/]+/jobs/\d+")
 _DESC_CONTAINER_RE = re.compile(
     r"job[-_]?description|description__text|show-more-less-html|posting[-_]?(?:body|description)"
-    r"|job[-_]?(?:body|details|content)|^description$",
+    r"|job[-_]?(?:body|details|content)|(?:^|\s)content[-_]description(?:\s|$)|^description$",
     re.IGNORECASE,
 )
 _BOT_CHECK_RE = re.compile(
@@ -3837,6 +3921,11 @@ def _html_to_text(s: str) -> str:
     return _strip_html(html.unescape(s or ""))
 
 
+# Sites whose ad pages name the company only in the page title
+# ("Senior Engineer at Example - Web3 Jobs").
+_PAGE_TITLE_COMPANY = {"myweb3jobs.com": re.compile(r"\bat (.+?) - Web3 Jobs\s*$")}
+
+
 def _read_page(url: str) -> tuple[str, dict]:
     """Read an aggregator or careers page. Prefers, in order: the company's
     own ATS ad linked from an Apply button, the page's JobPosting data, then
@@ -3890,6 +3979,11 @@ def _read_page(url: str) -> tuple[str, dict]:
             txt = clean(el.get_text(" "))
             if len(txt) > len(best):
                 best = txt
+    host = urlparse(url).netloc.lower().removeprefix("www.")
+    if best and host in _PAGE_TITLE_COMPANY and page.title and "company" not in info:
+        m = _PAGE_TITLE_COMPANY[host].search(clean(page.title.get_text()))
+        if m:
+            info["company"] = clean(m.group(1))
     if not best:
         title = clean(page.title.get_text()) if page.title else ""
         classes = sorted({c for el in page.find_all(True, attrs={"class": True}) for c in el.get("class") or []
@@ -4193,6 +4287,7 @@ def dedupe_jay_jobs(jobs: list[dict]) -> list[dict]:
         if dates:
             keep["posted_at"] = min(dates)
         keep["_repost"] = any(m.get("_repost") for m in decided)
+        keep["_new_source"] = any(m.get("_new_source") for m in members)
         keep["_check_by_hand"] = all(m.get("_check_by_hand") for m in decided)
         keep["_jay_route"] = next((m["_jay_route"] for m in decided if m.get("_jay_route") in JAY_COMPANY_ROUTES),
                                   keep.get("_jay_route", ""))
@@ -4349,6 +4444,7 @@ def jay_select(all_jobs: list[dict], seen: dict, checked: dict, history: dict,
                every role at Jay's Solana companies (routes b and c) open over
                3 months that he wasn't sent in the last four weeks, for one
                attachment. Those roles aren't in the list returned."""
+    JAY_OLD_NEW_SOURCE.clear()
     matched: list[dict] = []
     pending: list[dict] = []        # ads not read yet: they only join a role another copy qualified
     for job in jay_read_order(all_jobs):
@@ -4425,6 +4521,8 @@ def jay_select(all_jobs: list[dict], seen: dict, checked: dict, history: dict,
         # Remember it as seen so it is never read or sent later. A repost is
         # a fresh ad, so it still shows.
         if old and not company_route:
+            if role.get("_new_source"):
+                JAY_OLD_NEW_SOURCE.append(role["_jid"])   # counted in the new sources' catch-up file
             for member in role.get("_members", []):
                 member["_too_old"] = role["posted_at"]
             if not ignore_state:
@@ -4703,6 +4801,12 @@ def run(reset: bool = False, dry_run: bool = False, base_dir: Path | None = None
     # The catch-up goes once, and waits for a day the Patch column can be
     # read (a test run has no Sheet, so it shows what would be sent).
     catch_up_run = not feed_state.get("jay_catch_up_sent") and (PATCHES is not None or dry_run)
+    # The new sources' catch-up waits for a day the Sheet can be read, so
+    # Jay's and Hugo's roles are split by the Patch column (Jay, 28 Dec 2026).
+    sources_due = int(feed_state.get("sources_catch_up_version", 0) or 0) < SOURCES_CATCH_UP_VERSION
+    sources_catch_up_run = sources_due and (PATCHES is not None or dry_run)
+    sources_catch_up_done = False
+    sources_catch_up_counts: dict[str, tuple[int, int]] = {}
     catch_up_sent = False
     catch_up_count = 0
     skipped = {"blocked": 0, "general applications": 0}
@@ -4758,9 +4862,14 @@ def run(reset: bool = False, dry_run: bool = False, base_dir: Path | None = None
                 skipped["general applications"] += 1
                 continue
 
+            if job.get("source") in NEW_SOURCE_SITES:
+                job["_new_source"] = True
             # Attach a stable id so profile loops below can dedup cheaply
             job["_jid"] = make_seen_id(job["title"], job.get("company", ""), norm)
-            job["_alt_jids"] = sorted({make_seen_id(job["title"], c, norm) for c in old_names} - {job["_jid"]})
+            alt = {make_seen_id(job["title"], c, norm) for c in old_names}
+            if job.get("_former_url"):
+                alt.add(make_seen_id(job["title"], "", normalise_url(job["_former_url"])))
+            job["_alt_jids"] = sorted(alt - {job["_jid"]})
             all_jobs.append(job)
             accepted += 1
 
@@ -4899,10 +5008,46 @@ def run(reset: bool = False, dry_run: bool = False, base_dir: Path | None = None
                 candidates.append(job)
             if p["name"] == "hugo" and hugo_reads:
                 print(f"  Hugo catch-up: {hugo_reads} ad(s) read of roles only Jay had", file=sys.stderr)
+            if p["name"] == "hugo":
+                # One copy per role (Jay, 22 Dec 2026), as in Jay's feed: copies
+                # of a role from several sites, one perhaps with no company
+                # name, become one role (28 Dec: a role came twice in Hugo's
+                # catch-up file). Every copy's id is remembered as seen.
+                before = len(candidates)
+                candidates = dedupe_jay_jobs(candidates)
+                if before != len(candidates):
+                    print(f"  Hugo: {before - len(candidates)} copies joined to roles from other sites",
+                          file=sys.stderr)
 
         def mark_seen(job):
             for jid in job.get("_member_ids") or [job["_jid"]]:
                 seen[jid] = today_iso
+
+        # 1b. Roles already open on the new sources: one catch-up file, once.
+        if sources_due and p["name"] in ("jay", "hugo"):
+            candidates, catch_up_roles, too_old = split_new_source_catch_up(candidates, today_iso)
+            hidden_old = len(set(JAY_OLD_NEW_SOURCE)) if p["name"] == "jay" else 0
+            if sources_catch_up_run:
+                for job in catch_up_roles + too_old:
+                    mark_seen(job)
+                sources_catch_up_done = True
+                n_old = len(too_old) + hidden_old
+                sources_catch_up_counts[p["name"]] = (len(catch_up_roles), n_old)
+                print(f"  New sources catch-up: {len(catch_up_roles)} role(s) in the file, "
+                      f"{n_old} over 3 months left out", file=sys.stderr)
+                if catch_up_roles:
+                    lines = [f"📎 <b>Catch-up, {timestamp}</b>",
+                             f"<i>{len(catch_up_roles)} roles already open on the company job boards the feed now reads again "
+                             f"and on two job sites the feed can now read in full. Posted in the last 3 months, "
+                             f"or with no date shown."
+                             + (f" {n_old} older roles were left out." if n_old else "") + "</i>", ""]
+                    write_roles(lines, sorted(catch_up_roles, key=lambda j: (j.get("company", "").lower(),
+                                                                             j.get("title", "").lower())),
+                                p["name"])
+                    earlier = catch_up_path.read_text(encoding="utf-8") + "\n\n" if catch_up_path.exists() else ""
+                    catch_up_path.write_text(earlier + _plain_digest(lines), encoding="utf-8")
+            # Otherwise (the Sheet couldn't be read) they wait for a day it can,
+            # unsent and not marked as seen.
 
         # 2. One-off backlog after the feed upgrade: mark everything seen and
         #    send one message plus the full list as a file.
@@ -5039,7 +5184,10 @@ def run(reset: bool = False, dry_run: bool = False, base_dir: Path | None = None
     # Notes at the end of Jay's digest (the Patch app reads the job blocks above).
     jay_digest = out_dir / "jobs_digest.txt"
     notes = []
-    if (out_dir / "catch_up_jay.txt").exists():
+    if (out_dir / "catch_up_jay.txt").exists() and sources_catch_up_done:
+        notes.append("📎 Catch-up attached: roles already open on the company job boards the feed now reads again and on two "
+                     "job sites the feed can now read in full, 3 months old at most. This comes once.")
+    elif (out_dir / "catch_up_jay.txt").exists():
         notes.append("📎 Catch-up attached: every role at your Solana companies that has been open over "
                      "3 months and wasn't sent to you in the last four weeks. This comes once.")
     if PATCHES is None and not dry_run:
@@ -5049,8 +5197,19 @@ def run(reset: bool = False, dry_run: bool = False, base_dir: Path | None = None
         jay_digest.write_text(jay_digest.read_text(encoding="utf-8").rstrip("\n") + "\n\n"
                               + "\n".join(notes) + "\n", encoding="utf-8")
 
+    hugo_digest = out_dir / "jobs_digest_hugo.txt"
+    if (out_dir / "catch_up_hugo.txt").exists() and sources_catch_up_done and hugo_digest.exists():
+        hugo_digest.write_text(hugo_digest.read_text(encoding="utf-8").rstrip("\n") + "\n\n📎 Catch-up attached: "
+                               "Rust roles already open on job boards the feed now reads, 3 months old at most. "
+                               "This comes once.\n", encoding="utf-8")
+
     state = dict(feed_state)
     state.setdefault("patch_split_from", PATCH_SPLIT_FROM)
+    if sources_catch_up_done:
+        state["sources_catch_up_version"] = SOURCES_CATCH_UP_VERSION
+        for name, (n_file, n_old) in sources_catch_up_counts.items():
+            print(f"  {name}: new sources catch-up file {n_file} roles, {n_old} over 3 months left out",
+                  file=sys.stderr)
     if catch_up_sent:
         state["jay_catch_up_sent"] = today_iso
     if dry_run:

@@ -74,6 +74,8 @@ jobs:
           cat dry_run/jobs_digest_hugo.txt || true
           echo "===== Hugo backlog file (first 120 lines) ====="
           head -n 120 dry_run/backlog_hugo.txt || true
+          echo "===== Hugo catch-up file (first 80 lines) ====="
+          head -n 80 dry_run/catch_up_hugo.txt || true
           echo "===== Kept roles ====="
           sed -n '/^KEPT after merging/,/^All decisions/p' dry_run/jay_report.txt || true
 

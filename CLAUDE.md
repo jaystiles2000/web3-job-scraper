@@ -47,6 +47,17 @@ Jay's 23 Dec decisions (before his Christmas break):
 - **Email stays off** for now (the three Gmail secrets aren't set).
 - **The unread companies, by name** (item 3 below, built 23 Dec): the watcher writes every watched company it couldn't read, and why, to a "Not read" tab on the Sheet, rewritten on every run. A test run writes the same list to the Test run tab instead. Names never go in the log.
 
+Jay's 28 Dec decisions (to be ready before 4 Jan):
+
+- **All PRs ready to merge by the end of Wed 30 Dec**, so there are clean runs before the 4th. The dead boards and the two job sites went into one feed PR (they share the catch-up file). The Claude step is its own PR and can wait until after the 4th if it isn't ready.
+- **Dead job boards:** the board audit (`tools/audit_boards.py`) sorts the boards with no jobs into three groups: (1) wrong or moved name, (2) no longer hiring there (no such board and no other board found), (3) working but no open roles. Only group 1 is fixed, and only when the new board links back to the company's own website: the website the Getro job boards list for the company, or, when they list none, a website that carries its name. A board with no website, or another company's, is listed for Jay to check by hand and not used. Result on 29 Dec, across every Getro job board: 11 boards fixed in all (8 moved to their new board, and 3 dead copies of a board already read removed), 3 left for Jay to check by hand because the new board shows no website, 44 no longer hiring there, and 16 working with no open roles (kept). Groups 2 and 3 are left as they are.
+- **defi-jobs.xyz now redirects to clawjobs.cc** (Dec 2026). The feed reads clawjobs.cc's crypto page data, which gives each role's company, original ad and date (source "ClawJobs"). Roles sent under the old defi-jobs.xyz links still count as seen. Its crypto page lists crypto and stablecoin companies only, so it is a trusted crypto source like jobs.solana.com: its roles are no longer dropped on their title (only 12 of 46 got through) and are judged on the full ad by each feed's rule. This also lets a few more of its roles reach the market map. **myweb3jobs** ads are read from their description block, and the company comes from the page title.
+- **One catch-up file for roles already open on the new sources** (the fixed boards and the two sites), not a flood and not skipped silently. It goes once, on the first feed run that can read the Sheet, with the usual Patch split: Solana to Jay, other Rust to Hugo, each in their own file. 3 months old at most: older roles are counted in the file's first line and remembered as seen. Roles first posted in the last 2 days go in the daily message as normal. On a day the Sheet can't be read they wait, unsent and not marked seen. `sources_catch_up_version` in `feed_state.json` records that it went.
+- **One copy per role in Hugo's feed too** (28 Dec): copies of a role from several sites are joined as in Jay's feed (`dedupe_jay_jobs`), so a copy with no company name joins the named one. Every copy's id is remembered as seen.
+- **The Claude step** (PR 3): read a page only when it changed (or has never been read), and stop for the month once it has spent $10. Jay adds the key himself.
+- **The 4 Jan holiday file** (`tools/holiday_file.py`): every role Jay's own feed sent him from 25 Dec, one line each with company, role, link, date first posted, Patch value and day sent. The market map is left out. The first feed run on or after 4 Jan that can read the Sheet sends it to his Telegram as a file. It is never saved in the repo, and the log prints counts only. Catch-up and backlog files are in his Telegram only.
+- **06:43 on 4 Jan:** a reminder on the evening of Sun 3 Jan switches the morning task back on, so it fires at 06:43 on the 4th by itself. A second reminder at 08:00 UK on the 4th checks the runs and the holiday file.
+
 Then, in this order:
 
 1. The monthly cost of the Claude step (reading the careers pages that wait for it), worked out from the real runs.
@@ -74,6 +85,8 @@ Then, in this order:
 | `tests/` | Offline tests. Made-up company names only. |
 | `raises_scraper.py` | Funding raises scraper. It is no longer scheduled because it was removed from `scraper.yml` on 13 Apr 2026. |
 | `tools/discover_patch_company_boards.py` | Helper for finding which job board each company uses. |
+| `tools/audit_boards.py` | The board audit, run by the dry run: wrong boards, boards with no jobs in Jay's three groups, and new boards checked against the company's website. |
+| `tools/holiday_file.py` | Jay's 4 Jan holiday file, sent once to his Telegram by the feed run. |
 | `seen_jobs_*.json`, `jobs_digest_*.txt` | Dedupe state and digests per profile. Some belong to other team members. Don't delete them. |
 
 Jay's own web app (the "Patch app") reads `jobs_digest.txt` through its raw GitHub URL. Don't rename or move that file without telling Jay, and flag that this link breaks if the repo goes private.
@@ -250,7 +263,7 @@ Never exclude anyone automatically.
 Jay wants everything in his inbox by 8:30 UK time so he can use it for the day.
 
 - **The morning runs start at 06:43 UK time.** A Claude scheduled task ("Morning runs for Jay's email (this session)") starts the feed and the watcher through GitHub's "run workflow" button, because GitHub's own schedules start hours late. The feed takes about 20 minutes and the watcher about 8, so the emails arrive around 07:05 to 07:15.
-- **Paused from 25 Dec to 4 January** (Jay, 23 Dec), once the 24 Dec run checks out. GitHub's own schedules run meanwhile.
+- **Paused from 25 Dec to 4 January** (Jay, 23 Dec), once the 24 Dec run checks out. GitHub's own schedules run meanwhile. A reminder on the evening of 3 Jan switches it back on, so it fires at 06:43 on 4 Jan (Jay, 28 Dec).
 - **The task fires into this working session** (since 22 Dec), not a fresh session each morning. The first task started fresh sessions that couldn't reach the repo, so it failed every day from 18 to 22 Dec. That task is switched off, not deleted. If this session is busy at 06:43, the start waits until it is free.
 - **The feed runs once a day** (fixed 17 Dec). A feed day starts at 06:00 UK time. `run_guard.py` skips a run when the feed already finished successfully since then. So the 06:43 morning run always runs, and the old 08:00 UTC schedule, which starts 8 to 20 hours late, is only a backup that runs on a day the morning run failed. (The first rule, "not in the last 20 hours", let the late backup run every evening and would have skipped every morning run.) This also keeps the Patch app's `jobs_digest.txt` from being replaced by a near-empty second digest. A run started by hand with "force" ticked always runs.
 - **The watcher's morning schedule (06:30 UTC) was removed**, because the 06:43 task replaces it. Its 15:30 UTC schedule stays for the afternoon run.

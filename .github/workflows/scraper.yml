@@ -83,6 +83,20 @@ jobs:
           GOOGLE_SERVICE_ACCOUNT_JSON:    ${{ secrets.GOOGLE_SERVICE_ACCOUNT_JSON }}
           SHEET_ID:                       ${{ secrets.SHEET_ID }}
 
+      - name: Holiday file (once, on 4 Jan)
+        # Jay, 28 Dec 2026: every role his feed sent him from 25 Dec, one line
+        # each with company, role, link, date first posted and Patch, sent to
+        # his Telegram as a file once, on the first run from 4 Jan that can
+        # read the Sheet. The file stays on the runner, never committed. The
+        # log prints counts only.
+        if: steps.guard.outputs.run == 'true'
+        run: python tools/holiday_file.py
+        env:
+          TELEGRAM_TOKEN:                 ${{ secrets.TELEGRAM_TOKEN }}
+          TELEGRAM_CHAT_ID:               ${{ secrets.TELEGRAM_CHAT_ID }}
+          GOOGLE_SERVICE_ACCOUNT_JSON:    ${{ secrets.GOOGLE_SERVICE_ACCOUNT_JSON }}
+          SHEET_ID:                       ${{ secrets.SHEET_ID }}
+
       - name: Commit digests + seen-jobs back to repo
         # Persist every per-profile digest + seen-jobs file so:
         #  - the Patch app can pull the latest Jay digest from raw.github
