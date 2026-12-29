@@ -1,21 +1,7 @@
-🆕 <b>Rust (crypto-wide) Jobs — 28 Dec 2026 18:21</b>
-<i>2 new jobs</i>
+🆕 <b>Rust (crypto-wide) Jobs — 29 Dec 2026 16:08</b>
+<i>1 new jobs</i>
 
-<b>Principal Engineer, Test and Release</b>
-🏢 Paradigm
-📍 Singapore
-🔗 https://jobs.jumpcrypto.com/companies/paradigm/jobs/104155829-104155829-principal-engineer-test-and-release
-
-<b>Systems Engineer (Contract, LATAM)</b>
-🏢 Nexus
+<b>Quantitative Developer, Crypto Market-Making</b>
+🏢 Moonward Capital
 📍 Remote
-🔗 https://cryptojobslist.com/jobs/systems-engineer-contract-latam-remote-at-nexus-1
-
-
-🧭 <b>Other roles, 28 Dec 2026 18:21</b>
-<i>1 roles</i>
-
-<b>Blockchain Security Expert - Anti Defect Track</b>
-🏢 Certik
-📍 Remote
-🔗 https://cryptojobslist.com/jobs/blockchain-security-expert-anti-defect-us-remote-at-certik
+🔗 https://cryptojobslist.com/jobs/quantitative-developer-crypto-remote-at-moonward-capital
