@@ -190,3 +190,11 @@ def test_hugo_gets_one_copy_of_a_role_listed_on_two_sites(web, tmp_path, monkeyp
     seen = json.loads((tmp_path / "seen_jobs_hugo.json").read_text())
     for job in jobs:                                   # every copy is remembered, so none comes later
         assert w.make_seen_id(job["title"], job["company"], w.normalise_url(job["url"])) in seen
+
+
+def test_every_new_board_is_one_the_feed_reads():
+    """A typo here would leave a fixed board out of the catch-up file."""
+    boards = ({("greenhouse", s) for _, s in w.CRYPTO_COMPANIES_GREENHOUSE}
+              | {("ashby", s) for _, s in w.CRYPTO_COMPANIES_ASHBY}
+              | {("lever", s) for _, s in w.CRYPTO_COMPANIES_LEVER})
+    assert w.NEW_SOURCE_BOARDS <= boards, w.NEW_SOURCE_BOARDS - boards

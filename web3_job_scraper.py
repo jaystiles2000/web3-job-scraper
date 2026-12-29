@@ -472,6 +472,7 @@ COMPANY_NAME_FIXES = {
     "cruxclimate": "Crux Climate",
     "opensea": "OpenSea",
     "eigen labs": "EigenLayer",
+    "kraken bitcoin": "Kraken",          # ClawJobs' name for Kraken
     "m0dbathenextthingltd": "M^0 Labs",
     "blackbird labs inc": "Blackbird",
     "blackbird-labs-inc": "Blackbird",
@@ -2265,7 +2266,7 @@ CRYPTO_COMPANIES_GREENHOUSE = [
     ("Glow Wallet",         "glow"),
     ("Casa",                "casa"),
     ("Blueshift",           "blueshift"),
-    ("Orca",                "orca"),
+    # Moved Dec 2026: ("Orca", "orca") is empty here. Orca is on Ashby now.
     # Removed: Lighthouse Solana — slug 'lighthouse' on Greenhouse returns
     # ~50 jobs from an unrelated SaaS (Lighthouse Health or similar). The
     # actual Solana Lighthouse doesn't appear to host a public Greenhouse
@@ -2349,11 +2350,12 @@ CRYPTO_COMPANIES_ASHBY = [
     ("Drift Protocol",      "drift"),
     ("Tensor",              "tensor"),
     ("Pyth Network Labs",   "pythdataassociation"),
-    ("Wormhole",            "wormholefoundation"),
+    ("Wormhole",            "wormholelabs"),        # was "wormholefoundation" until Dec 2026
     ("Hivemapper",          "hivemapper"),
     ("Sky / MakerDAO",      "makerdao"),
     ("Sui",                 "mystenlabs"),
-    ("Eigen Labs",          "eigenlabs"),
+    # Removed Dec 2026: ("Eigen Labs", "eigenlabs") is gone. Its board,
+    # "eigen-labs", is already read above as EigenLayer.
     ("Polygon Labs",        "polygon-labs"),        # was "polygontechnology" until Dec 2026
     ("Risc Zero",           "riscolabs"),
     ("Linea (ConsenSys)",   "consensys"),
@@ -2372,6 +2374,7 @@ CRYPTO_COMPANIES_ASHBY = [
     ("Ava Labs",            "ava-labs"),
     ("Blockworks",          "blockworks"),
     ("Kamino Finance",      "kamino"),
+    ("Orca",                "orca"),
 ]
 
 # Lever-hosted careers boards. JSON API is public + simple.
@@ -2824,7 +2827,7 @@ def scrape_workatastartup() -> list[dict]:
 SOURCES_CATCH_UP_VERSION = 1
 NEW_SOURCE_BOARDS: set[tuple[str, str]] = {         # (job board, board name) fixed in Dec 2026
     ("ashby", "alchemy"), ("ashby", "ava-labs"), ("greenhouse", "ondofinance"), ("ashby", "polygon-labs"),
-    ("ashby", "blockworks"), ("ashby", "kamino"),
+    ("ashby", "blockworks"), ("ashby", "kamino"), ("ashby", "orca"), ("ashby", "wormholelabs"),
 }
 NEW_SOURCE_SITES = {"ClawJobs", "MyWeb3Jobs"}
 CATCH_UP_FRESH_DAYS = 2
