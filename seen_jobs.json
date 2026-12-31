@@ -17,6 +17,7 @@
   "job::accountexecutivecryptonative::blockdaemon": "2026-05-29",
   "job::accountexecutivedach::lighthousesolana": "2026-05-19",
   "job::accountexecutivedenverco::blackbird": "2026-05-14",
+  "job::accountexecutivedigitalsales::fireblocks": "2026-12-31",
   "job::accountexecutivedutch::lighthousesolana": "2026-05-19",
   "job::accountexecutiveenterprise::alchemy": "2026-12-24",
   "job::accountexecutivefieldsales::fin": "2026-12-24",
