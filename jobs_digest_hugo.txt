@@ -1,2 +1,7 @@
-<b>Rust (crypto-wide) — 31 Dec 2026</b>
-No new jobs since last run.
+🆕 <b>Rust (crypto-wide) Jobs — 01 Jan 2027 16:15</b>
+<i>1 new jobs</i>
+
+<b>Principal Backend Engineer Push</b>
+🏢 Aave Labs
+📍 Dublin, Ireland
+🔗 https://web3.career/principal-backend-engineer-push-aavelabs/157153
